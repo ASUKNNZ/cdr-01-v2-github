@@ -19,7 +19,7 @@
 import {
   encodeCmd, decodeStream, chunkForMtu, parseEvent,
   SIDE_BOTH, SIDE_LEFT, SIDE_RIGHT,
-} from './protocol.js';
+} from './protocol.js?v=3';
 
 export const UUID = {
   service: 'b4a00001-3f21-4c8e-9d5a-6b7e0f1a2c3d',
@@ -39,6 +39,17 @@ const HEARTBEAT_TIMEOUT_MS = 3000;
 const DISCOVERY_SLOW_MS = 4000;
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/** 给可能挂住的 Web Bluetooth 调用加超时，避免界面无限等待 */
+function withTimeout(promise, ms, label) {
+  let timer;
+  return Promise.race([
+    promise,
+    new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error(`${label}超时（${ms}ms）`)), ms);
+    }),
+  ]).finally(() => clearTimeout(timer));
+}
 
 export class CdrBle {
   constructor() {
@@ -136,7 +147,7 @@ export class CdrBle {
 
     let server;
     try {
-      server = await device.gatt.connect();
+      server = await withTimeout(device.gatt.connect(), 15000, 'GATT 连接');
     } catch (err) {
       await this._teardown();
       this._setState('disconnected');
@@ -169,19 +180,19 @@ export class CdrBle {
 
     try {
       this._log('发现服务…');
-      const service = await this.server.getPrimaryService(UUID.service);
+      const service = await withTimeout(this.server.getPrimaryService(UUID.service), 10000, '获取服务');
 
       this._log('获取 CMD 特征…');
-      this.cmdChar = await service.getCharacteristic(UUID.cmd);
+      this.cmdChar = await withTimeout(service.getCharacteristic(UUID.cmd), 8000, '获取 CMD 特征');
 
       this._log('获取 EVT 特征…');
-      const evt = await service.getCharacteristic(UUID.evt);
+      const evt = await withTimeout(service.getCharacteristic(UUID.evt), 8000, '获取 EVT 特征');
       this.evtChar = evt;
       evt.removeEventListener('characteristicvaluechanged', this._onCharacteristic);
       evt.addEventListener('characteristicvaluechanged', this._onCharacteristic);
 
       this._log('订阅 EVT 通知…');
-      await evt.startNotifications();
+      await withTimeout(evt.startNotifications(), 10000, '订阅通知');
 
       this.ready = true;
       this._log(`通道就绪（${Date.now() - startedAt}ms）`);

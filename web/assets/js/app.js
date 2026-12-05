@@ -4,7 +4,7 @@
 // 页面装配层：把 ble.js 的状态/事件映射到 DOM。
 // P2 阶段只做"连接 + 状态 + 自检命令"，虚拟摇杆与预设动作在 P4/P5 加入。
 
-import { CdrBle, SIDE_BOTH, SIDE_LEFT, SIDE_RIGHT, DEVICE_NAME } from './ble.js';
+import { CdrBle, SIDE_BOTH, SIDE_LEFT, SIDE_RIGHT, DEVICE_NAME } from './ble.js?v=3';
 
 const $ = (id) => document.getElementById(id);
 
@@ -194,6 +194,8 @@ ble.on('ready', () => {
 el.btnConnect.addEventListener('click', async () => {
   try {
     await ble.connect();
+    // state 事件已切过状态，这里再兜一次，避免极端情况下界面不同步
+    if (ble.connected) renderConnected(ble.deviceName);
   } catch (err) {
     renderDisconnected();
     if (err && (err.name === 'NotFoundError' || err.name === 'AbortError')) {
@@ -275,9 +277,18 @@ function boot() {
   }
 
   renderDisconnected();
-  appendLog('tx', '就绪：点击"连接 CDR01v2"开始');
+  appendLog('tx', 'web build v3 · 就绪，点击"连接 CDR01v2"');
   registerServiceWorker();
 }
+
+// 页面级异常也记进日志，方便手机上看不到控制台时排查
+window.addEventListener('error', (e) => {
+  appendLog('err', `页面错误：${e.message}`);
+});
+window.addEventListener('unhandledrejection', (e) => {
+  const msg = e.reason && e.reason.message ? e.reason.message : String(e.reason);
+  appendLog('err', `未处理异常：${msg}`);
+});
 
 // PWA：离线缓存（页面加载后即可断网使用，蓝牙本身不需要网络）
 function registerServiceWorker() {

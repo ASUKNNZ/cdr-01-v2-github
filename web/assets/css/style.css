@@ -226,3 +226,12 @@ main { padding: 14px 14px 28px; display: grid; gap: 12px; }
   z-index: 50;
 }
 .toast.is-error { border-color: #6b2326; color: #ffb4b6; }
+
+/* 构建版本标记：用来确认手机加载的是不是最新代码 */
+.build {
+  text-align: center;
+  color: #4b5768;
+  font-size: 12px;
+  padding: 4px 0 20px;
+  letter-spacing: 0.3px;
+}
