@@ -3,24 +3,21 @@
 //
 // Service Worker：断网后仍可打开（蓝牙本身不需要联网）。
 //
-// 策略：**网络优先，缓存兜底**。
-//   - 在线时永远尝试拿最新文件，更新能立刻生效（开发期最省事）
-//   - 离线/请求失败时回落到缓存，保证断网可用
-//   - 安装时预缓存应用外壳，第一次离线也能开
-//
-// 早期版本用的是 cache-first，导致改了 JS 手机上还在跑旧代码，
-// 所以这里改成 network-first；改前端文件后仍然建议把 CACHE_VERSION 加一。
+// 策略：网络优先，缓存兜底。在线时永远拿最新文件，改代码刷新即生效；
+// 离线时回落到缓存。改前端文件后仍建议把 CACHE_VERSION 加一。
 
-const CACHE_VERSION = 'cdr01v2-v3';
+const CACHE_VERSION = 'cdr01v2-v4';
 
 const PRECACHE = [
   './',
   './index.html',
   './manifest.json',
-  './assets/css/style.css',
-  './assets/js/app.js',
-  './assets/js/ble.js',
-  './assets/js/protocol.js',
+  './assets/css/style.css?v=4',
+  './assets/js/app.js?v=4',
+  './assets/js/ble.js?v=4',
+  './assets/js/protocol.js?v=4',
+  './assets/js/csvloader.js?v=4',
+  './assets/js/player.js?v=4',
   './assets/icons/icon-192.png',
   './assets/icons/icon-512.png',
   './assets/icons/icon-maskable-512.png',

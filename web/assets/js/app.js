@@ -1,10 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 Mistpeach
 //
-// 页面装配层：把 ble.js 的状态/事件映射到 DOM。
-// P2 阶段只做"连接 + 状态 + 自检命令"，虚拟摇杆与预设动作在 P4/P5 加入。
+// 页面装配层：把 ble.js 的状态/事件映射到 DOM，并实现 docs/07-上位机使用手册
+// 里的四项能力在网页上的等价物：
+//   1. 手动控制（侧选择 / 快捷动作 / 原始命令 / 振动滑杆）
+//   2. CSV 脚本播放（原作者三列格式，左右列分别下发）
+//   3. 视频同步（视频时间轴作主时钟，暂停/停止/拖动联动）
+//   4. 左右独立控制（侧选择 + CSV 左/右列）
 
-import { CdrBle, SIDE_BOTH, SIDE_LEFT, SIDE_RIGHT, DEVICE_NAME } from './ble.js?v=3';
+import { CdrBle, SIDE_BOTH, SIDE_LEFT, SIDE_RIGHT, DEVICE_NAME } from './ble.js?v=4';
+import { parseCsv, summarize } from './csvloader.js?v=4';
+import { CsvPlayer, formatTime } from './player.js?v=4';
 
 const $ = (id) => document.getElementById(id);
 
@@ -18,10 +24,23 @@ const el = {
   stLink: $('st-link'),
   stHb: $('st-hb'),
   stDevice: $('st-device'),
+  stMode: $('st-mode'),
   stLast: $('st-last'),
   sideSelect: $('side-select'),
   rawInput: $('raw-input'),
   btnSendRaw: $('btn-send-raw'),
+  vib: $('vib'),
+  vibOut: $('vib-out'),
+  fileInput: $('file-input'),
+  video: $('video'),
+  clipInfo: $('clip-info'),
+  btnPlay: $('btn-play'),
+  btnPause: $('btn-pause'),
+  btnStop: $('btn-stop'),
+  seek: $('seek'),
+  timeNow: $('time-now'),
+  timeTotal: $('time-total'),
+  playHint: $('play-hint'),
   log: $('log'),
   btnClearLog: $('btn-clear-log'),
   toast: $('toast'),
@@ -30,14 +49,33 @@ const el = {
 const ble = new CdrBle();
 let currentSide = SIDE_BOTH;
 let evtCount = 0;
-let logCount = 0;
 let toastTimer = null;
 
-const SIDE_LABEL = {
-  [SIDE_BOTH]: '双侧',
-  [SIDE_LEFT]: '左',
-  [SIDE_RIGHT]: '右',
-};
+// 播放状态
+const media = { videoUrl: null, hasVideo: false, fileName: '' };
+const clip = { rows: [], name: '' };
+let clockStart = 0; // performance.now() 起点
+let clockBase = 0; // 起播时的脚本时间（ms）
+
+const SIDE_LABEL = { [SIDE_BOTH]: '双侧', [SIDE_LEFT]: '左', [SIDE_RIGHT]: '右' };
+
+const player = new CsvPlayer({
+  onCommand: (side, text) => {
+    // 脚本播放永远按列分侧，不受"手动目标侧"影响
+    ble.send(text, side).catch((err) => appendLog('err', `脚本下发失败：${err.message}`));
+  },
+  onProgress: () => renderProgress(),
+  onEnd: () => {
+    appendLog('ok', '脚本播放结束，已发送 STOP');
+    sendStop();
+    stopPlayback(false);
+  },
+  onSeek: ({ left, right }, jumpMs) => {
+    if (left) ble.send(left, SIDE_LEFT).catch(() => {});
+    if (right) ble.send(right, SIDE_RIGHT).catch(() => {});
+    appendLog('tx', `跳转 ${(jumpMs / 1000).toFixed(1)}s，补发两侧最近命令`);
+  },
+});
 
 // ---------------------------------------------------------------- 基础 UI
 function toast(message, isError = false) {
@@ -63,9 +101,12 @@ function setHeartbeat(text, dotCls) {
   el.stHb.innerHTML = `<span class="dot ${dotCls}"></span>${text}`;
 }
 
+function setMode(text) {
+  el.stMode.textContent = text;
+}
+
 function stamp() {
-  const d = new Date();
-  return d.toTimeString().slice(0, 8);
+  return new Date().toTimeString().slice(0, 8);
 }
 
 function appendLog(kind, text) {
@@ -78,14 +119,11 @@ function appendLog(kind, text) {
   body.textContent = text;
   li.append(t, body);
   el.log.append(li);
-
-  // 只保留最近 200 条，避免长时间运行把 DOM 撑爆
-  while (el.log.children.length > 200) el.log.removeChild(el.log.firstChild);
+  while (el.log.children.length > 300) el.log.removeChild(el.log.firstChild);
   el.log.scrollTop = el.log.scrollHeight;
-  logCount++;
 }
 
-// ---------------------------------------------------------------- 渲染状态
+// ---------------------------------------------------------------- 状态渲染
 function renderDisconnected() {
   setPill('未连接', 'pill-idle');
   setLink('未连接', 'dot-off');
@@ -177,31 +215,24 @@ ble.on('disconnected', ({ unexpected }) => {
   }
 });
 
-// 连接过程中的诊断信息（哪一步慢/卡住一眼能看到）
 ble.on('log', (msg) => appendLog('tx', msg));
-
 ble.on('warn', (msg) => {
   appendLog('err', msg);
   toast(msg, true);
 });
-
 ble.on('ready', () => {
   appendLog('ok', '通道就绪（EVT 已订阅）');
   setHeartbeat('等待 READY', 'dot-warn');
 });
 
-// ---------------------------------------------------------------- 交互
+// ---------------------------------------------------------------- 连接按钮
 el.btnConnect.addEventListener('click', async () => {
   try {
     await ble.connect();
-    // state 事件已切过状态，这里再兜一次，避免极端情况下界面不同步
     if (ble.connected) renderConnected(ble.deviceName);
   } catch (err) {
     renderDisconnected();
-    if (err && (err.name === 'NotFoundError' || err.name === 'AbortError')) {
-      // 用户在系统弹窗里点了取消，不算错误
-      return;
-    }
+    if (err && (err.name === 'NotFoundError' || err.name === 'AbortError')) return;
     const msg = err && err.message ? err.message : String(err);
     appendLog('err', `连接失败：${msg}`);
     toast(`连接失败：${msg}`, true);
@@ -212,6 +243,7 @@ el.btnDisconnect.addEventListener('click', async () => {
   await ble.disconnect();
 });
 
+// ---------------------------------------------------------------- 手动控制
 el.sideSelect.addEventListener('click', (e) => {
   const btn = e.target.closest('.seg');
   if (!btn) return;
@@ -221,7 +253,7 @@ el.sideSelect.addEventListener('click', (e) => {
   }
 });
 
-async function sendCommand(text) {
+async function sendCommand(text, side = currentSide) {
   const cmd = String(text || '').trim();
   if (!cmd) return;
   if (!ble.connected) {
@@ -229,12 +261,16 @@ async function sendCommand(text) {
     return;
   }
   try {
-    await ble.send(cmd, currentSide);
-    appendLog('tx', `→ [${SIDE_LABEL[currentSide]}] ${cmd}`);
+    await ble.send(cmd, side);
+    appendLog('tx', `→ [${SIDE_LABEL[side]}] ${cmd}`);
   } catch (err) {
     appendLog('err', `发送失败：${err.message || err}`);
     toast(`发送失败：${err.message || err}`, true);
   }
+}
+
+function sendStop() {
+  if (ble.connected) ble.send('STOP', SIDE_BOTH).catch(() => {});
 }
 
 document.querySelectorAll('[data-cmd]').forEach((btn) => {
@@ -253,15 +289,200 @@ el.rawInput.addEventListener('keydown', (e) => {
   }
 });
 
-el.btnClearLog.addEventListener('click', () => {
-  el.log.innerHTML = '';
-  logCount = 0;
+// 振动滑杆：拖动时防抖下发 VIBRATE（与上位机滑杆行为一致）
+let vibTimer = null;
+el.vib.addEventListener('input', () => {
+  const v = Number(el.vib.value);
+  el.vibOut.textContent = `${v}%`;
+  clearTimeout(vibTimer);
+  vibTimer = setTimeout(() => sendCommand(`VIBRATE ${v}`, SIDE_BOTH), 150);
 });
 
-// ---------------------------------------------------------------- 启动检查
+// ---------------------------------------------------------------- 文件载入
+el.fileInput.addEventListener('change', async () => {
+  const files = Array.from(el.fileInput.files || []);
+  if (!files.length) return;
+
+  const csvFiles = files.filter((f) => /\.csv$/i.test(f.name));
+  const videoFiles = files.filter((f) => f.type.startsWith('video/') || /\.(mp4|webm|m4v|mov)$/i.test(f.name));
+
+  if (csvFiles.length && videoFiles.length) {
+    const csvBase = baseName(csvFiles[0].name);
+    const vidBase = baseName(videoFiles[0].name);
+    if (csvBase === vidBase) {
+      appendLog('ok', `同名脚本自动配对：${csvFiles[0].name} + ${videoFiles[0].name}`);
+    } else {
+      appendLog('tx', `文件名不同（${csvFiles[0].name} / ${videoFiles[0].name}），仍按所选内容播放`);
+    }
+  }
+
+  if (csvFiles.length) await loadCsv(csvFiles[0]);
+  if (videoFiles.length) loadVideo(videoFiles[0]);
+
+  el.fileInput.value = ''; // 允许再次选同一个文件
+});
+
+function baseName(name) {
+  return String(name).replace(/\.[^.]+$/, '').toLowerCase();
+}
+
+async function loadCsv(file) {
+  try {
+    const text = await file.text();
+    const { rows, warnings, skipped } = parseCsv(text);
+    if (!rows.length) {
+      toast('CSV 里没有有效事件', true);
+      appendLog('err', `${file.name}：没有解析到有效行`);
+      return;
+    }
+    clip.rows = rows;
+    clip.name = file.name;
+    player.load(rows);
+    appendLog('ok', `载入脚本 ${file.name}：${summarize(rows)}`);
+    for (const w of warnings.slice(0, 5)) appendLog('err', `CSV 警告：${w}`);
+    if (skipped > 5) appendLog('err', `CSV 共跳过 ${skipped} 行`);
+    renderClipInfo();
+    renderProgress();
+    enablePlayback(rows.length > 0);
+  } catch (err) {
+    appendLog('err', `读取 CSV 失败：${err.message}`);
+  }
+}
+
+function loadVideo(file) {
+  if (media.videoUrl) URL.revokeObjectURL(media.videoUrl);
+  media.videoUrl = URL.createObjectURL(file);
+  media.hasVideo = true;
+  media.fileName = file.name;
+  el.video.src = media.videoUrl;
+  el.video.hidden = false;
+  el.video.load();
+  appendLog('ok', `载入视频 ${file.name}`);
+  renderClipInfo();
+  enablePlayback(true);
+}
+
+function renderClipInfo() {
+  const parts = [];
+  if (clip.name) parts.push(`CSV: ${clip.name}`);
+  if (media.fileName) parts.push(`视频: ${media.fileName}`);
+  el.clipInfo.textContent = parts.length ? parts.join(' · ') : '未载入';
+}
+
+function enablePlayback(on) {
+  el.btnPlay.disabled = !on;
+  el.btnPause.disabled = !on;
+  el.btnStop.disabled = !on;
+}
+
+// ---------------------------------------------------------------- 播放控制
+el.btnPlay.addEventListener('click', async () => {
+  if (!clip.rows.length) return;
+  setMode('脚本播放');
+
+  if (media.hasVideo) {
+    try {
+      await el.video.play();
+    } catch (err) {
+      appendLog('err', `视频播放失败：${err.message}`);
+    }
+  }
+  // 起点：视频用 currentTime，无视频用当前 seek 位置
+  clockBase = media.hasVideo ? el.video.currentTime * 1000 : currentOffsetMs();
+  clockStart = performance.now();
+  player.play(clockBase);
+  appendLog('tx', `开始播放脚本（${media.hasVideo ? '视频时钟' : '本地时钟'}）`);
+});
+
+el.btnPause.addEventListener('click', () => {
+  player.pause();
+  if (media.hasVideo) el.video.pause();
+  sendStop();
+  setMode('手动');
+  appendLog('tx', '暂停，已发送 STOP');
+});
+
+el.btnStop.addEventListener('click', () => {
+  stopPlayback(true);
+  setMode('手动');
+});
+
+function stopPlayback(sendStopCommand) {
+  player.stop();
+  if (media.hasVideo) {
+    el.video.pause();
+    el.video.currentTime = 0;
+  }
+  clockBase = 0;
+  clockStart = performance.now();
+  if (sendStopCommand) {
+    sendStop();
+    appendLog('tx', '停止播放，已发送 STOP');
+  }
+  el.seek.value = '0';
+  el.timeNow.textContent = '00:00.0';
+}
+
+// 进度条拖动
+el.seek.addEventListener('input', () => {
+  const total = totalMs();
+  const target = (Number(el.seek.value) / 1000) * total;
+  clockBase = target;
+  clockStart = performance.now();
+  player.seek(target, currentOffsetMs());
+  if (media.hasVideo) {
+    try {
+      el.video.currentTime = target / 1000;
+    } catch (_) {
+      /* 视频未就绪时忽略 */
+    }
+  }
+  el.timeNow.textContent = formatTime(target);
+});
+
+function totalMs() {
+  const csvTotal = player.duration;
+  const videoTotal = media.hasVideo && Number.isFinite(el.video.duration) ? el.video.duration * 1000 : 0;
+  return Math.max(csvTotal, videoTotal, 1);
+}
+
+function currentOffsetMs() {
+  if (media.hasVideo) return el.video.currentTime * 1000;
+  return clockBase + (performance.now() - clockStart);
+}
+
+// ---------------------------------------------------------------- 渲染循环
+function loop() {
+  const now = media.hasVideo ? el.video.currentTime * 1000 : clockBase + (performance.now() - clockStart);
+
+  if (player.playing) player.update(now);
+
+  const total = totalMs();
+  if (total > 0) {
+    el.seek.value = String(Math.min(1000, Math.round((now / total) * 1000)));
+  }
+  el.timeNow.textContent = formatTime(now);
+  el.timeTotal.textContent = formatTime(total);
+
+  requestAnimationFrame(loop);
+}
+
+function renderProgress() {
+  const { index, total } = player.progress;
+  if (clip.rows.length) {
+    el.playHint.textContent = `已下发 ${index}/${total} 条事件`;
+  }
+}
+
+// ---------------------------------------------------------------- 启动
 function boot() {
   const secure = window.isSecureContext;
   const supported = 'bluetooth' in navigator;
+
+  el.timeTotal.textContent = formatTime(0);
+  el.timeNow.textContent = formatTime(0);
+  enablePlayback(false);
+  requestAnimationFrame(loop);
 
   if (!supported || !secure) {
     el.btnConnect.disabled = true;
@@ -277,28 +498,23 @@ function boot() {
   }
 
   renderDisconnected();
-  appendLog('tx', 'web build v3 · 就绪，点击"连接 CDR01v2"');
+  appendLog('tx', 'web build v4 · 就绪，点击"连接 CDR01v2"');
   registerServiceWorker();
 }
 
-// 页面级异常也记进日志，方便手机上看不到控制台时排查
-window.addEventListener('error', (e) => {
-  appendLog('err', `页面错误：${e.message}`);
-});
-window.addEventListener('unhandledrejection', (e) => {
-  const msg = e.reason && e.reason.message ? e.reason.message : String(e.reason);
-  appendLog('err', `未处理异常：${msg}`);
-});
-
-// PWA：离线缓存（页面加载后即可断网使用，蓝牙本身不需要网络）
 function registerServiceWorker() {
   if (!('serviceWorker' in navigator)) return;
   window.addEventListener('load', () => {
     navigator.serviceWorker.register('./service-worker.js').catch((err) => {
-      // 注册失败不影响控制功能，只是失去离线能力
       console.warn('[sw] 注册失败', err);
     });
   });
 }
+
+window.addEventListener('error', (e) => appendLog('err', `页面错误：${e.message}`));
+window.addEventListener('unhandledrejection', (e) => {
+  const msg = e.reason && e.reason.message ? e.reason.message : String(e.reason);
+  appendLog('err', `未处理异常：${msg}`);
+});
 
 boot();

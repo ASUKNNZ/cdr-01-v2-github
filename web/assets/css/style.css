@@ -235,3 +235,62 @@ main { padding: 14px 14px 28px; display: grid; gap: 12px; }
   padding: 4px 0 20px;
   letter-spacing: 0.3px;
 }
+
+/* ---------------- 手动控制扩展 ---------------- */
+.span2 { grid-column: span 2; }
+.btn-row-3 { grid-template-columns: repeat(3, 1fr); }
+
+.slider-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 12px;
+}
+.slider-row label { font-size: 13px; color: var(--fg-dim); flex: none; width: 34px; }
+.slider-row output { width: 46px; text-align: right; color: var(--accent); }
+
+input[type='range'] {
+  -webkit-appearance: none;
+  appearance: none;
+  flex: 1;
+  height: 28px;
+  background: transparent;
+}
+input[type='range']::-webkit-slider-runnable-track {
+  height: 6px;
+  background: #23303f;
+  border-radius: 3px;
+}
+input[type='range']::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 22px;
+  height: 22px;
+  margin-top: -8px;
+  border-radius: 50%;
+  background: var(--accent);
+  border: none;
+}
+input[type='range']:disabled::-webkit-slider-thumb { background: #3a4453; }
+
+/* ---------------- 脚本 / 视频 ---------------- */
+.file-input { display: none; }
+.file-label { display: block; text-align: center; line-height: 46px; cursor: pointer; }
+
+.video {
+  width: 100%;
+  border-radius: 10px;
+  margin: 12px 0;
+  background: #000;
+  display: block;
+}
+
+.play-row {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.seek-row { display: flex; align-items: center; gap: 8px; }
+.seek-row input[type='range'] { flex: 1; }
+.seek-row .mono { font-size: 12px; color: var(--fg-dim); width: 54px; text-align: center; }
