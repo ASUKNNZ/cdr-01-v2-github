@@ -148,6 +148,16 @@ void RobotController::processCommand(const String& command, int forceSide) {
   trimmed.trim();
   if (trimmed.length() == 0) return;
 
+  // ---- 命令提示：任何收到的命令先让状态灯变粉 450ms ----
+  // 放在最前面，保证 BLE 帧、串口文本、T-Code 行都生效；
+  // 若命令非法或执行期出错，随后的 sendError() 会把提示改成红色闪烁。
+  ledNotice = LedNotice::Command;
+  ledNoticeUntilTime = millis() + ledCommandNoticeMs;
+  if (millis() - lastLedNoticeLog > 1000) {   // 串口调试用，限流避免刷屏
+    lastLedNoticeLog = millis();
+    Serial.println("[LED] command -> pink");
+  }
+
   if (handleVersionCommand(trimmed)) return;
   if (handleLedCommand(trimmed)) return;
   if (handleTCodeConfigCommand(trimmed)) return;
@@ -218,6 +228,10 @@ void RobotController::processCommand(const String& command, int forceSide) {
     sendError("INVALID_COMMAND", message);
     return;
   }
+
+  // ---- 命令执行提示：状态灯变粉 450ms ----
+  // 已在 processCommand 入口统一处理（含 VERSION / T-Code / 非法命令），
+  // 这里只保留错误覆盖逻辑由 sendError 完成。
 
   switch (parsed.type) {
     case CommandType::Battery:
@@ -644,11 +658,19 @@ void RobotController::updateLed() {
     color = RGBColors::Green;
   } else if (batteryState == BatteryLedState::Low) {
     color = (now % 2000) < 350 ? RGBColors::Orange : RGBColors::Black;
-  } else if (ledNotice != LedNotice::None) {
-    bool on = ((ledNoticeUntilTime - now) / 180) % 2 == 0;
-    color = on ? RGBColors::Red : RGBColors::Black;
   } else {
     color = ledBaseColor();
+  }
+
+  // 提示色优先级最高（仅低于致命电量与 LED_TEST）。
+  // 必须放在"BLE 已连接 = 蓝"之前，否则连着手机时永远看不到。
+  if (ledNotice != LedNotice::None) {
+    if (ledNotice == LedNotice::Command) {
+      color = RGBColors::Pink;                       // 命令执行：实心粉
+    } else {
+      bool on = ((ledNoticeUntilTime - now) / 180) % 2 == 0;
+      color = on ? RGBColors::Red : RGBColors::Black; // 错误：红色闪烁
+    }
   }
 
   showImmediateLed(color);

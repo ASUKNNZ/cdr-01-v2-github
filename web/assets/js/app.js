@@ -8,9 +8,10 @@
 //   3. 视频同步（视频时间轴作主时钟，暂停/停止/拖动联动）
 //   4. 左右独立控制（侧选择 + CSV 左/右列）
 
-import { CdrBle, SIDE_BOTH, SIDE_LEFT, SIDE_RIGHT, DEVICE_NAME } from './ble.js?v=5';
-import { parseCsv, summarize } from './csvloader.js?v=5';
-import { CsvPlayer, formatTime } from './player.js?v=5';
+import { CdrBle, SIDE_BOTH, SIDE_LEFT, SIDE_RIGHT, DEVICE_NAME } from './ble.js?v=6';
+import { parseCsv, summarize } from './csvloader.js?v=6';
+import { CsvPlayer, formatTime } from './player.js?v=6';
+import { PresetStore, exportPresetsCsv, importPresetsCsv } from './presets.js?v=6';
 
 const $ = (id) => document.getElementById(id);
 
@@ -44,6 +45,18 @@ const el = {
   log: $('log'),
   btnClearLog: $('btn-clear-log'),
   toast: $('toast'),
+  folderInput: $('folder-input'),
+  btnRealign: $('btn-realign'),
+  presetGrid: $('preset-grid'),
+  btnPresetEdit: $('btn-preset-edit'),
+  presetEditor: $('preset-editor'),
+  presetName: $('preset-name'),
+  presetCmd: $('preset-cmd'),
+  presetSide: $('preset-side'),
+  btnPresetAdd: $('btn-preset-add'),
+  btnPresetExport: $('btn-preset-export'),
+  presetImport: $('preset-import'),
+  btnPresetReset: $('btn-preset-reset'),
 };
 
 const ble = new CdrBle();
@@ -301,27 +314,48 @@ el.vib.addEventListener('input', () => {
 
 // ---------------------------------------------------------------- 文件载入
 el.fileInput.addEventListener('change', async () => {
-  const files = Array.from(el.fileInput.files || []);
+  await handleFiles(Array.from(el.fileInput.files || []));
+  el.fileInput.value = ''; // 允许再次选同一个文件
+});
+
+// 文件夹导入：安卓 Chrome 支持 webkitdirectory，自动挑出 CSV 与视频
+el.folderInput.addEventListener('change', async () => {
+  const all = Array.from(el.folderInput.files || []);
+  if (!all.length) return;
+  appendLog('tx', `已选择文件夹，共 ${all.length} 个文件`);
+  await handleFiles(all);
+  el.folderInput.value = '';
+});
+
+async function handleFiles(files) {
   if (!files.length) return;
 
   const csvFiles = files.filter((f) => /\.csv$/i.test(f.name));
-  const videoFiles = files.filter((f) => f.type.startsWith('video/') || /\.(mp4|webm|m4v|mov)$/i.test(f.name));
+  const videoFiles = files.filter(
+    (f) => f.type.startsWith('video/') || /\.(mp4|webm|m4v|mov)$/i.test(f.name)
+  );
 
+  // 优先挑与视频同名的 CSV（文件夹导入时可能有多份）
+  let pickedCsv = csvFiles[0];
+  let pickedVideo = videoFiles[0];
   if (csvFiles.length && videoFiles.length) {
-    const csvBase = baseName(csvFiles[0].name);
-    const vidBase = baseName(videoFiles[0].name);
-    if (csvBase === vidBase) {
-      appendLog('ok', `同名脚本自动配对：${csvFiles[0].name} + ${videoFiles[0].name}`);
-    } else {
-      appendLog('tx', `文件名不同（${csvFiles[0].name} / ${videoFiles[0].name}），仍按所选内容播放`);
+    for (const v of videoFiles) {
+      const match = csvFiles.find((c) => baseName(c.name) === baseName(v.name));
+      if (match) {
+        pickedCsv = match;
+        pickedVideo = v;
+        appendLog('ok', `同名自动配对：${match.name} + ${v.name}`);
+        break;
+      }
+    }
+    if (baseName(pickedCsv.name) !== baseName(pickedVideo.name)) {
+      appendLog('tx', `文件名不同（${pickedCsv.name} / ${pickedVideo.name}），仍按所选内容播放`);
     }
   }
 
-  if (csvFiles.length) await loadCsv(csvFiles[0]);
-  if (videoFiles.length) loadVideo(videoFiles[0]);
-
-  el.fileInput.value = ''; // 允许再次选同一个文件
-});
+  if (pickedCsv) await loadCsv(pickedCsv);
+  if (pickedVideo) loadVideo(pickedVideo);
+}
 
 function baseName(name) {
   return String(name).replace(/\.[^.]+$/, '').toLowerCase();
@@ -499,6 +533,147 @@ function renderProgress() {
   }
 }
 
+// ---------------------------------------------------------------- 预设动作
+const presetStore = new PresetStore(window.localStorage);
+let presetEditMode = false;
+
+function presetSideLabel(side) {
+  return side === SIDE_LEFT ? '左' : side === SIDE_RIGHT ? '右' : '';
+}
+
+function renderPresets() {
+  presetStore.load();
+  el.presetGrid.innerHTML = '';
+
+  for (const p of presetStore.items) {
+    const chip = document.createElement('button');
+    chip.type = 'button';
+    chip.className = 'preset-chip';
+    if (/^STOP\b/i.test(p.command)) chip.classList.add('is-danger');
+    chip.title = p.command;
+
+    const label = document.createElement('span');
+    label.textContent = p.name;
+    chip.append(label);
+
+    const sideText = presetSideLabel(p.side);
+    if (sideText) {
+      const s = document.createElement('span');
+      s.className = 'side';
+      s.textContent = sideText;
+      chip.append(s);
+    }
+
+    if (presetEditMode) {
+      const del = document.createElement('button');
+      del.type = 'button';
+      del.className = 'del';
+      del.textContent = '×';
+      del.title = '删除此预设';
+      del.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        presetStore.remove(p.id);
+        renderPresets();
+        appendLog('tx', `已删除预设「${p.name}」`);
+      });
+      chip.append(del);
+    } else {
+      chip.addEventListener('click', () => sendCommand(p.command, p.side));
+    }
+
+    el.presetGrid.append(chip);
+  }
+
+  if (!presetStore.items.length) {
+    const empty = document.createElement('p');
+    empty.className = 'muted';
+    empty.textContent = '没有预设，点右上角「编辑」添加。';
+    el.presetGrid.append(empty);
+  }
+}
+
+el.btnPresetEdit.addEventListener('click', () => {
+  presetEditMode = !presetEditMode;
+  el.btnPresetEdit.textContent = presetEditMode ? '完成' : '编辑';
+  el.presetEditor.hidden = !presetEditMode;
+  renderPresets();
+});
+
+el.btnPresetAdd.addEventListener('click', () => {
+  const command = el.presetCmd.value.trim();
+  if (!command) {
+    toast('命令不能为空', true);
+    return;
+  }
+  const preset = presetStore.add({
+    name: el.presetName.value,
+    command,
+    side: Number(el.presetSide.value),
+  });
+  el.presetName.value = '';
+  el.presetCmd.value = '';
+  renderPresets();
+  appendLog('ok', `已添加预设「${preset.name}」`);
+});
+
+el.btnPresetExport.addEventListener('click', () => {
+  const csv = exportPresetsCsv(presetStore.items);
+  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = 'cdr01v2-presets.csv';
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  appendLog('ok', `已导出 ${presetStore.items.length} 条预设`);
+});
+
+el.presetImport.addEventListener('change', async () => {
+  const file = el.presetImport.files && el.presetImport.files[0];
+  if (!file) return;
+  try {
+    const { presets, warnings } = importPresetsCsv(await file.text());
+    if (!presets.length) {
+      toast('没有解析到有效预设', true);
+      return;
+    }
+    presetStore.replaceAll(presets);
+    renderPresets();
+    appendLog('ok', `已导入 ${presets.length} 条预设（${file.name}）`);
+    for (const w of warnings.slice(0, 5)) appendLog('err', `预设导入：${w}`);
+  } catch (err) {
+    appendLog('err', `导入预设失败：${err.message}`);
+  } finally {
+    el.presetImport.value = '';
+  }
+});
+
+el.btnPresetReset.addEventListener('click', () => {
+  presetStore.reset();
+  renderPresets();
+  appendLog('tx', '预设已恢复默认');
+});
+
+// 重新对齐：拖动进度条后把两侧最近一条命令补发一次，并让游标对齐当前时间
+el.btnRealign.addEventListener('click', () => {
+  if (!clip.rows.length) {
+    toast('先载入 CSV 脚本', true);
+    return;
+  }
+  const now = positionMs();
+  player.seek(now, now); // 游标 = 第一个 >= now 的事件
+  const { left, right } = player.lastCommandsBefore(player.index);
+  if (left) ble.send(left, SIDE_LEFT).catch(() => {});
+  if (right) ble.send(right, SIDE_RIGHT).catch(() => {});
+  const sent = [left && '左', right && '右'].filter(Boolean).join('+');
+  if (sent) {
+    appendLog('tx', `已对齐到 ${formatTime(now)}，补发 ${sent} 侧最近命令`);
+    toast(`已对齐并补发${sent}侧命令`);
+  } else {
+    appendLog('tx', `已对齐到 ${formatTime(now)}，之前没有命令可补发`);
+  }
+});
+
 // ---------------------------------------------------------------- 启动
 function boot() {
   const secure = window.isSecureContext;
@@ -524,7 +699,8 @@ function boot() {
   }
 
   renderDisconnected();
-  appendLog('tx', 'web build v4 · 就绪，点击"连接 CDR01v2"');
+  renderPresets();
+  appendLog('tx', 'web build v6 · 就绪，点击"连接 CDR01v2"');
   registerServiceWorker();
 }
 

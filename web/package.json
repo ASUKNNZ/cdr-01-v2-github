@@ -5,6 +5,6 @@
   "description": "CDR-01 v2 手机网页 BLE 控制器（静态页面，无需构建）",
   "type": "module",
   "scripts": {
-    "test": "node tests/protocol.test.js && node tests/player.test.js"
+    "test": "node tests/protocol.test.js && node tests/player.test.js && node tests/presets.test.js"
   }
 }

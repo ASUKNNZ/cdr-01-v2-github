@@ -9,7 +9,7 @@
   <link rel="manifest" href="./manifest.json" />
   <link rel="apple-touch-icon" href="./assets/icons/icon-192.png" />
   <meta name="mobile-web-app-capable" content="yes" />
-  <link rel="stylesheet" href="./assets/css/style.css?v=5" />
+  <link rel="stylesheet" href="./assets/css/style.css?v=6" />
 </head>
 <body>
   <header class="topbar">
@@ -105,6 +105,11 @@
         选择 CSV 或视频（可多选，同名自动配对）
       </label>
 
+      <input id="folder-input" class="file-input" type="file" webkitdirectory directory multiple />
+      <label for="folder-input" class="btn btn-quiet btn-block file-label">
+        选择文件夹（自动挑出 CSV 与视频并按同名配对）
+      </label>
+
       <video id="video" class="video" playsinline hidden></video>
 
       <div class="play-row">
@@ -118,6 +123,10 @@
         <input id="seek" type="range" min="0" max="1000" value="0" step="1" />
         <span class="mono" id="time-total">00:00.0</span>
       </div>
+
+      <button id="btn-realign" class="btn btn-quiet btn-block realign-btn">
+        重新对齐（拖动进度条后点一下）
+      </button>
 
       <p class="hint" id="play-hint">
         脚本格式：<code>时间ms,左命令,右命令</code>，空单元格表示该侧不动作。
@@ -133,16 +142,46 @@
       <ol id="log" class="log" aria-live="polite"></ol>
     </section>
 
+    <section class="card">
+      <div class="card-head">
+        <h2>预设动作</h2>
+        <button id="btn-preset-edit" class="link-btn">编辑</button>
+      </div>
+
+      <div id="preset-grid" class="preset-grid"></div>
+
+      <div id="preset-editor" class="preset-editor" hidden>
+        <div class="input-row">
+          <input id="preset-name" class="input" placeholder="名称（可空）" autocomplete="off" />
+          <input id="preset-cmd" class="input mono" placeholder="命令，如 REPEAT_CIRCLE 0 0 -25 75 2000" autocomplete="off" />
+        </div>
+        <div class="input-row">
+          <select id="preset-side" class="input">
+            <option value="0">双侧</option>
+            <option value="1">左侧</option>
+            <option value="2">右侧</option>
+          </select>
+          <button id="btn-preset-add" class="btn btn-quiet">添加</button>
+        </div>
+        <div class="btn-row">
+          <button id="btn-preset-export" class="btn btn-quiet">导出 CSV</button>
+          <label for="preset-import" class="btn btn-quiet file-label">导入 CSV</label>
+          <input id="preset-import" class="file-input" type="file" accept=".csv,text/csv" />
+          <button id="btn-preset-reset" class="btn btn-quiet">恢复默认</button>
+        </div>
+      </div>
+    </section>
+
     <section class="card card-soon">
-      <h2>虚拟摇杆 / 预设动作</h2>
-      <p class="muted">P4 / P5 阶段实现。</p>
+      <h2>虚拟摇杆 / 文字驱动</h2>
+      <p class="muted">P4 / 字幕编译 阶段实现。</p>
     </section>
   </main>
 
-  <footer class="build">web build v5 · 协议 v2.0</footer>
+  <footer class="build">web build v6 · 协议 v2.0</footer>
 
   <div id="toast" class="toast" hidden></div>
 
-  <script type="module" src="./assets/js/app.js?v=5"></script>
+  <script type="module" src="./assets/js/app.js?v=6"></script>
 </body>
 </html>

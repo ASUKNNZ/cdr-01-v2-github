@@ -19,7 +19,7 @@
 import {
   encodeCmd, decodeStream, chunkForMtu, parseEvent,
   SIDE_BOTH, SIDE_LEFT, SIDE_RIGHT,
-} from './protocol.js?v=5';
+} from './protocol.js?v=6';
 
 export const UUID = {
   service: 'b4a00001-3f21-4c8e-9d5a-6b7e0f1a2c3d',
@@ -66,6 +66,7 @@ export class CdrBle {
     this._listeners = new Map();
     this._hbTimer = null;
     this._linkLost = false;
+    this._sendChain = Promise.resolve(); // 串行化所有写入
     this._onDisconnected = this._onDisconnected.bind(this);
     this._onCharacteristic = this._onCharacteristic.bind(this);
   }
@@ -266,19 +267,31 @@ export class CdrBle {
   // ---------------------------------------------------------------- 发
   /**
    * 发送一条 ASCII 命令。
+   * 所有发送串行通过 _sendChain：分片写入是多次 await，如果两条命令并发，
+   * 它们的 20 字节分片会交错，固件收到的是乱码帧。必须排队。
    * @param {string} text 例如 "POINT 0 0 0 300"
    * @param {number} side SIDE_BOTH / SIDE_LEFT / SIDE_RIGHT
    */
-  async send(text, side = SIDE_BOTH) {
-    if (!this.connected) throw new Error('未连接');
-    if (!this.cmdChar) throw new Error('CMD 特征尚未就绪，请稍等一秒再试');
-    const frame = encodeCmd(side, text);
-    const chunks = chunkForMtu(frame, CHUNK_MTU);
-    for (let i = 0; i < chunks.length; i++) {
-      await this._writeChunk(chunks[i]);
-      if (i < chunks.length - 1) await sleep(CHUNK_GAP_MS);
-    }
-    return frame.length;
+  send(text, side = SIDE_BOTH) {
+    const run = async () => {
+      if (!this.connected) throw new Error('未连接');
+      if (!this.cmdChar) throw new Error('CMD 特征尚未就绪，请稍等一秒再试');
+      const frame = encodeCmd(side, text);
+      const chunks = chunkForMtu(frame, CHUNK_MTU);
+      for (let i = 0; i < chunks.length; i++) {
+        await this._writeChunk(chunks[i]);
+        if (i < chunks.length - 1) await sleep(CHUNK_GAP_MS);
+      }
+      return frame.length;
+    };
+
+    const task = this._sendChain.then(run, run);
+    // 链上只保留"吞掉错误"的版本，避免一次失败卡死后续所有发送
+    this._sendChain = task.then(
+      () => undefined,
+      () => undefined
+    );
+    return task;
   }
 
   async _writeChunk(chunk) {

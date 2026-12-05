@@ -294,3 +294,55 @@ input[type='range']:disabled::-webkit-slider-thumb { background: #3a4453; }
 .seek-row { display: flex; align-items: center; gap: 8px; }
 .seek-row input[type='range'] { flex: 1; }
 .seek-row .mono { font-size: 12px; color: var(--fg-dim); width: 54px; text-align: center; }
+
+/* ---------------- 预设动作 ---------------- */
+.preset-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.preset-chip {
+  position: relative;
+  min-height: 44px;
+  padding: 0 14px;
+  border-radius: 11px;
+  border: 1px solid var(--line);
+  background: var(--card-2);
+  color: var(--fg);
+  font-size: 14px;
+  display: inline-flex;
+  align-items: center;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.preset-chip:active { transform: scale(0.98); }
+.preset-chip .side {
+  margin-left: 6px;
+  font-size: 11px;
+  color: var(--fg-dim);
+}
+.preset-chip.is-danger { border-color: #5d2427; color: #ffb4b6; }
+
+.preset-chip .del {
+  position: absolute;
+  top: -6px;
+  right: -6px;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  border: none;
+  background: var(--danger);
+  color: #fff;
+  font-size: 13px;
+  line-height: 20px;
+  text-align: center;
+  padding: 0;
+  cursor: pointer;
+}
+
+.preset-editor { margin-top: 12px; display: grid; gap: 8px; }
+.preset-editor .input-row { margin-top: 0; }
+.preset-editor .btn-row { grid-template-columns: repeat(3, 1fr); }
+
+.realign-btn { margin-top: 10px; font-size: 13px; min-height: 40px; }
