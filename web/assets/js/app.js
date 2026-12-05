@@ -8,10 +8,10 @@
 //   3. 视频同步（视频时间轴作主时钟，暂停/停止/拖动联动）
 //   4. 左右独立控制（侧选择 + CSV 左/右列）
 
-import { CdrBle, SIDE_BOTH, SIDE_LEFT, SIDE_RIGHT, DEVICE_NAME } from './ble.js?v=6';
-import { parseCsv, summarize } from './csvloader.js?v=6';
-import { CsvPlayer, formatTime } from './player.js?v=6';
-import { PresetStore, exportPresetsCsv, importPresetsCsv } from './presets.js?v=6';
+import { CdrBle, SIDE_BOTH, SIDE_LEFT, SIDE_RIGHT, DEVICE_NAME } from './ble.js?v=7';
+import { parseCsv, summarize } from './csvloader.js?v=7';
+import { CsvPlayer, formatTime } from './player.js?v=7';
+import { PresetStore, exportPresetsCsv, importPresetsCsv } from './presets.js?v=7';
 
 const $ = (id) => document.getElementById(id);
 
@@ -34,6 +34,7 @@ const el = {
   vibOut: $('vib-out'),
   fileInput: $('file-input'),
   video: $('video'),
+  audio: $('audio'),
   clipInfo: $('clip-info'),
   btnPlay: $('btn-play'),
   btnPause: $('btn-pause'),
@@ -65,7 +66,9 @@ let evtCount = 0;
 let toastTimer = null;
 
 // 播放状态
-const media = { videoUrl: null, hasVideo: false, fileName: '' };
+const MEDIA = { el: null, kind: 'none', url: null, fileName: '' };
+const mediaEl = () => MEDIA.el;
+const hasMedia = () => Boolean(MEDIA.el);
 const clip = { rows: [], name: '' };
 let clockStart = 0; // performance.now() 起点
 let clockBase = 0; // 起播（或上一次暂停/拖动）时的脚本时间 ms
@@ -332,7 +335,10 @@ async function handleFiles(files) {
 
   const csvFiles = files.filter((f) => /\.csv$/i.test(f.name));
   const videoFiles = files.filter(
-    (f) => f.type.startsWith('video/') || /\.(mp4|webm|m4v|mov)$/i.test(f.name)
+    (f) =>
+      f.type.startsWith('video/') ||
+      f.type.startsWith('audio/') ||
+      /\.(mp4|webm|m4v|mov|mp3|m4a|aac|wav|ogg|oga|flac|opus)$/i.test(f.name)
   );
 
   // 优先挑与视频同名的 CSV（文件夹导入时可能有多份）
@@ -354,7 +360,7 @@ async function handleFiles(files) {
   }
 
   if (pickedCsv) await loadCsv(pickedCsv);
-  if (pickedVideo) loadVideo(pickedVideo);
+  if (pickedVideo) loadMedia(pickedVideo);
 }
 
 function baseName(name) {
@@ -384,15 +390,31 @@ async function loadCsv(file) {
   }
 }
 
-function loadVideo(file) {
-  if (media.videoUrl) URL.revokeObjectURL(media.videoUrl);
-  media.videoUrl = URL.createObjectURL(file);
-  media.hasVideo = true;
-  media.fileName = file.name;
-  el.video.src = media.videoUrl;
-  el.video.hidden = false;
-  el.video.load();
-  appendLog('ok', `载入视频 ${file.name}`);
+function loadMedia(file) {
+  if (MEDIA.url) URL.revokeObjectURL(MEDIA.url);
+  MEDIA.url = URL.createObjectURL(file);
+  MEDIA.fileName = file.name;
+
+  const isAudio =
+    file.type.startsWith('audio/') || /\.(mp3|m4a|aac|wav|ogg|oga|flac|opus)$/i.test(file.name);
+
+  if (isAudio) {
+    MEDIA.kind = 'audio';
+    MEDIA.el = el.audio;
+    el.video.hidden = true;
+    el.video.removeAttribute('src');
+    el.audio.src = MEDIA.url;
+    el.audio.load();
+  } else {
+    MEDIA.kind = 'video';
+    MEDIA.el = el.video;
+    el.audio.removeAttribute('src');
+    el.video.src = MEDIA.url;
+    el.video.hidden = false;
+    el.video.load();
+  }
+
+  appendLog('ok', `载入${isAudio ? '音频' : '视频'} ${file.name}`);
   renderClipInfo();
   enablePlayback(true);
 }
@@ -400,7 +422,7 @@ function loadVideo(file) {
 function renderClipInfo() {
   const parts = [];
   if (clip.name) parts.push(`CSV: ${clip.name}`);
-  if (media.fileName) parts.push(`视频: ${media.fileName}`);
+  if (MEDIA.fileName) parts.push(`${MEDIA.kind === 'audio' ? '音频' : '视频'}: ${MEDIA.fileName}`);
   el.clipInfo.textContent = parts.length ? parts.join(' · ') : '未载入';
 }
 
@@ -412,12 +434,12 @@ function enablePlayback(on) {
 
 // ---------------------------------------------------------------- 播放控制
 el.btnPlay.addEventListener('click', async () => {
-  if (!clip.rows.length && !media.hasVideo) return;
+  if (!clip.rows.length && !hasMedia()) return;
   setMode('脚本播放');
 
-  if (media.hasVideo) {
+  if (hasMedia()) {
     try {
-      await el.video.play();
+      await mediaEl().play();
     } catch (err) {
       appendLog('err', `视频播放失败：${err.message}`);
     }
@@ -428,14 +450,14 @@ el.btnPlay.addEventListener('click', async () => {
   clockStart = performance.now();
   playing = true;
   player.play(clockBase);
-  appendLog('tx', `开始播放（${media.hasVideo ? '视频时钟' : '本地时钟'}，从 ${formatTime(clockBase)} 起）`);
+  appendLog('tx', `开始播放（${hasMedia() ? MEDIA.kind + '时钟' : '本地时钟'}，从 ${formatTime(clockBase)} 起）`);
 });
 
 el.btnPause.addEventListener('click', () => {
   clockBase = positionMs(); // 冻结在当前位置
   playing = false;
   player.pause();
-  if (media.hasVideo) el.video.pause();
+  if (hasMedia()) mediaEl().pause();
   sendStop();
   setMode('手动');
   appendLog('tx', `暂停于 ${formatTime(clockBase)}，已发送 STOP`);
@@ -449,9 +471,9 @@ el.btnStop.addEventListener('click', () => {
 function stopPlayback(sendStopCommand) {
   playing = false;
   player.stop();
-  if (media.hasVideo) {
-    el.video.pause();
-    el.video.currentTime = 0;
+  if (hasMedia()) {
+    mediaEl().pause();
+    mediaEl().currentTime = 0;
   }
   clockBase = 0;
   clockStart = performance.now();
@@ -471,9 +493,9 @@ el.seek.addEventListener('input', () => {
   clockBase = target;
   clockStart = performance.now();
   player.seek(target, currentOffsetMs());
-  if (media.hasVideo) {
+  if (hasMedia()) {
     try {
-      el.video.currentTime = target / 1000;
+      mediaEl().currentTime = target / 1000;
     } catch (_) {
       /* 视频未就绪时忽略 */
     }
@@ -483,8 +505,8 @@ el.seek.addEventListener('input', () => {
 
 /** 当前应显示的脚本时间（ms）。未播放时冻结在时钟基点，不再随 performance.now() 增长。 */
 function positionMs() {
-  if (media.hasVideo) {
-    const t = el.video.currentTime;
+  if (hasMedia()) {
+    const t = mediaEl().currentTime;
     return Number.isFinite(t) ? t * 1000 : 0;
   }
   if (playing) return clockBase + (performance.now() - clockStart);
@@ -500,13 +522,13 @@ function currentOffsetMs() {
 function totalMs() {
   const csvTotal = clip.rows.length ? player.duration : 0;
   const videoTotal =
-    media.hasVideo && Number.isFinite(el.video.duration) ? el.video.duration * 1000 : 0;
+    hasMedia() && Number.isFinite(mediaEl().duration) ? mediaEl().duration * 1000 : 0;
   return Math.max(csvTotal, videoTotal, 0);
 }
 
 // ---------------------------------------------------------------- 渲染循环
 function loop() {
-  const loaded = clip.rows.length > 0 || media.hasVideo;
+  const loaded = clip.rows.length > 0 || hasMedia();
   const total = loaded ? totalMs() : 0;
   const now = loaded ? positionMs() : 0;
 
@@ -700,7 +722,7 @@ function boot() {
 
   renderDisconnected();
   renderPresets();
-  appendLog('tx', 'web build v6 · 就绪，点击"连接 CDR01v2"');
+  appendLog('tx', 'web build v7 · 就绪，点击"连接 CDR01v2"');
   registerServiceWorker();
 }
 

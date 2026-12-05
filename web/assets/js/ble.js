@@ -19,7 +19,7 @@
 import {
   encodeCmd, decodeStream, chunkForMtu, parseEvent,
   SIDE_BOTH, SIDE_LEFT, SIDE_RIGHT,
-} from './protocol.js?v=6';
+} from './protocol.js?v=7';
 
 export const UUID = {
   service: 'b4a00001-3f21-4c8e-9d5a-6b7e0f1a2c3d',

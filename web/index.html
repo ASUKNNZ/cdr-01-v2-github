@@ -9,7 +9,7 @@
   <link rel="manifest" href="./manifest.json" />
   <link rel="apple-touch-icon" href="./assets/icons/icon-192.png" />
   <meta name="mobile-web-app-capable" content="yes" />
-  <link rel="stylesheet" href="./assets/css/style.css?v=6" />
+  <link rel="stylesheet" href="./assets/css/style.css?v=7" />
 </head>
 <body>
   <header class="topbar">
@@ -100,9 +100,9 @@
       </div>
 
       <input id="file-input" class="file-input" type="file"
-             accept=".csv,text/csv,video/*" multiple />
+             accept=".csv,text/csv,video/*,audio/*" multiple />
       <label for="file-input" class="btn btn-quiet btn-block file-label">
-        选择 CSV 或视频（可多选，同名自动配对）
+        选择 CSV 或视频/音频（可多选，同名自动配对）
       </label>
 
       <input id="folder-input" class="file-input" type="file" webkitdirectory directory multiple />
@@ -111,6 +111,7 @@
       </label>
 
       <video id="video" class="video" playsinline hidden></video>
+      <audio id="audio" hidden></audio>
 
       <div class="play-row">
         <button id="btn-play" class="btn btn-primary" disabled>播放</button>
@@ -129,7 +130,7 @@
       </button>
 
       <p class="hint" id="play-hint">
-        脚本格式：<code>时间ms,左命令,右命令</code>，空单元格表示该侧不动作。
+        脚本格式：<code>时间ms,左命令,右命令</code>，空单元格表示该侧不动作。支持视频或纯音频作主时钟。
       </p>
     </section>
 
@@ -178,10 +179,10 @@
     </section>
   </main>
 
-  <footer class="build">web build v6 · 协议 v2.0</footer>
+  <footer class="build">web build v7 · 协议 v2.0</footer>
 
   <div id="toast" class="toast" hidden></div>
 
-  <script type="module" src="./assets/js/app.js?v=6"></script>
+  <script type="module" src="./assets/js/app.js?v=7"></script>
 </body>
 </html>
