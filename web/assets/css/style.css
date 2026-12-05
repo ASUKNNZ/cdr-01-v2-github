@@ -56,6 +56,8 @@
 html, body {
   margin: 0;
   padding: 0;
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
   overflow-x: hidden;
   max-width: 100%;
   background: var(--bg);
@@ -132,7 +134,14 @@ body {
 .pill-on      { background: rgb(48 209 88 / 0.22); color: #7be8a3; box-shadow: inset 0 0 0 0.5px rgb(48 209 88 / 0.4); }
 
 /* ---------------- 卡片（玻璃） ---------------- */
-main { padding: 14px 14px 28px; display: grid; gap: 14px; width: 100%; max-width: 100%; }
+main {
+  padding: 14px 14px 28px;
+  display: grid;
+  gap: 14px;
+  width: 100%;
+  max-width: 100%;
+  margin-inline: auto;
+}
 
 .card {
   position: relative;
@@ -226,8 +235,8 @@ main { padding: 14px 14px 28px; display: grid; gap: 14px; width: 100%; max-width
     0 8px 22px rgb(255 66 69 / 0.3);
 }
 
-.btn-row { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
-.btn-row-3 { grid-template-columns: repeat(3, 1fr); }
+.btn-row { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+.btn-row-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 
 .input-row { display: flex; gap: 8px; margin-top: 10px; }
 
@@ -266,7 +275,7 @@ main { padding: 14px 14px 28px; display: grid; gap: 14px; width: 100%; max-width
 }
 
 /* ---------------- 状态网格 ---------------- */
-.status-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px 10px; margin: 0; }
+.status-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 10px; margin: 0; }
 .status-grid dt { font-size: 12px; color: var(--fg-faint); margin-bottom: 3px; }
 .status-grid dd {
   margin: 0; font-size: 14px;
@@ -351,7 +360,7 @@ input[type='range']:disabled::-webkit-slider-thumb { background: rgb(235 235 245
 }
 .video[hidden] { display: none; }
 
-.play-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 12px; }
+.play-row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-bottom: 12px; }
 
 .seek-row { display: flex; align-items: center; gap: 8px; }
 .seek-row .mono { font-size: 12px; color: var(--fg-dim); width: 54px; text-align: center; }
@@ -406,7 +415,7 @@ input[type='range']:disabled::-webkit-slider-thumb { background: rgb(235 235 245
 
 .preset-editor { margin-top: 14px; display: grid; gap: 8px; }
 .preset-editor .input-row { margin-top: 0; }
-.preset-editor .btn-row { grid-template-columns: repeat(3, 1fr); }
+.preset-editor .btn-row { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 
 /* ---------------- 脚本体检 ---------------- */
 .health {
@@ -488,4 +497,62 @@ input[type='range']:disabled::-webkit-slider-thumb { background: rgb(235 235 245
   .card { background: rgb(32 32 35 / 0.96); }
   .topbar { background: rgb(20 20 22 / 0.96); }
   .btn, .preset-chip, .pill { background: rgb(255 255 255 / 0.16); }
+}
+
+/* ============================================================
+   响应式断点
+   —— 手机优先，桌面居中
+   ============================================================ */
+
+/* 桌面/平板：内容居中并限制最大宽度，避免宽屏上卡片被拉成长条 */
+@media (min-width: 720px) {
+  main { max-width: 720px; }
+  .topbar { max-width: 692px; margin-inline: auto; }
+}
+
+/* 手机（≤430px，覆盖 360/375/390/412/430） */
+@media (max-width: 430px) {
+  /* 按钮一律两列：原来三列时最右一列会被截断 */
+  .btn-row,
+  .btn-row-3,
+  .play-row,
+  .preset-editor .btn-row {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  /* 触摸目标不小于 56px */
+  .btn { min-height: 56px; font-size: 15px; padding: 0 12px; }
+  .btn-quiet { min-height: 52px; font-size: 14px; }
+
+  /* 名称/命令两个输入框竖排，横排会被挤到溢出 */
+  .preset-editor .input-row { flex-direction: column; }
+
+  /* 顶栏在窄屏收紧内边距，给状态胶囊留空间 */
+  .topbar { padding-inline: 14px; }
+  .brand h1 { font-size: 16px; }
+  .pill { padding: 5px 10px; font-size: 11.5px; }
+
+  /* 进度条两端时间标签收窄，避免挤压滑块 */
+  .seek-row .mono { width: 44px; font-size: 11px; }
+  .seek-row { gap: 6px; }
+
+  /* 日志与体检条目的字号略降，长文本不至于撑宽 */
+  .log { font-size: 12px; }
+  .health-item { font-size: 12px; }
+}
+
+/* 超窄屏（≤340px，如旧机型/大字体模式）：状态区退回单列 */
+@media (max-width: 340px) {
+  .status-grid { grid-template-columns: minmax(0, 1fr); }
+  .span2 { grid-column: auto; }
+  .btn-row,
+  .btn-row-3,
+  .play-row,
+  .preset-editor .btn-row { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* 横屏手机：限制卡片高度，避免一屏只有一个卡片 */
+@media (max-height: 460px) and (orientation: landscape) {
+  .log { max-height: 140px; }
+  .health-list { max-height: 100px; }
 }

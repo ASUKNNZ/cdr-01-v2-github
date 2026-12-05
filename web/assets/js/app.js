@@ -8,11 +8,11 @@
 //   3. 视频同步（视频时间轴作主时钟，暂停/停止/拖动联动）
 //   4. 左右独立控制（侧选择 + CSV 左/右列）
 
-import { CdrBle, SIDE_BOTH, SIDE_LEFT, SIDE_RIGHT, DEVICE_NAME } from './ble.js?v=12';
-import { parseCsv, summarize } from './csvloader.js?v=12';
-import { CsvPlayer, formatTime } from './player.js?v=12';
-import { PresetStore, exportPresetsCsv, importPresetsCsv } from './presets.js?v=12';
-import { analyzeScript } from './health.js?v=12';
+import { CdrBle, SIDE_BOTH, SIDE_LEFT, SIDE_RIGHT, DEVICE_NAME } from './ble.js?v=13';
+import { parseCsv, summarize } from './csvloader.js?v=13';
+import { CsvPlayer, formatTime } from './player.js?v=13';
+import { PresetStore, exportPresetsCsv, importPresetsCsv } from './presets.js?v=13';
+import { analyzeScript } from './health.js?v=13';
 
 const $ = (id) => document.getElementById(id);
 
@@ -793,7 +793,7 @@ function boot() {
 
   renderDisconnected();
   renderPresets();
-  appendLog('tx', 'web build v12 · 就绪，点击"连接 CDR01v2"');
+  appendLog('tx', 'web build v13 · 就绪，点击"连接 CDR01v2"');
   registerServiceWorker();
 }
 
