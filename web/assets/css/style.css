@@ -52,6 +52,8 @@
 html, body {
   margin: 0;
   padding: 0;
+  overflow-x: hidden;
+  max-width: 100%;
   background: var(--bg);
   color: var(--fg);
   font: 16px/1.5 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI",
@@ -64,8 +66,9 @@ html, body {
 body::before {
   content: "";
   position: fixed;
-  inset: -20vh -20vw;
+  inset: 0;
   z-index: -1;
+  contain: paint;
   background:
     radial-gradient(38vw 38vw at 18% 12%, rgb(0 145 255 / 0.28), transparent 70%),
     radial-gradient(42vw 42vw at 86% 78%, rgb(255 66 69 / 0.20), transparent 72%),
@@ -88,7 +91,7 @@ body {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  margin: 0 12px;
+  margin: 0 14px;
   padding: 12px 16px calc(12px + env(safe-area-inset-top, 0px));
   padding-top: calc(12px + env(safe-area-inset-top, 0px));
   background: rgb(20 20 22 / 0.55);
