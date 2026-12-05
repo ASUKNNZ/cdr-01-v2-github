@@ -7,7 +7,13 @@
 //   广播名 CDR01v2、Service b4a00001-…、CMD 可写、EVT 通知、连接后先收 READY，
 //   此后每 1000ms 一条 HB 心跳。断开后固件会自动重新广播，网页可再次连接。
 //
-// 浏览器限制：Chrome 不暴露协商后的 MTU，所以这里按 ATT 默认 MTU（23）的净荷
+// 状态机（关键）：
+//   disconnected → connecting → connected        （GATT 连上即算 connected）
+//   connected 之后才异步做服务发现，完成后发 'ready'
+//   安卓 Chrome 上 startNotifications() 偶尔会长时间不返回，所以绝不能让它
+//   阻塞“已连接”状态，否则界面会一直卡在“连接中…”。
+//
+// 浏览器限制：Chrome 不暴露协商后的 MTU，所以按 ATT 默认 MTU（23）的净荷
 // 上限 20 字节分片写入。固件 V2Transport 是流式解析器，分片会被正确拼接。
 
 import {
@@ -29,6 +35,8 @@ const CHUNK_MTU = 23;
 const CHUNK_GAP_MS = 4;
 /** 超过这个时间没有任何 EVT（含 HB）判定链路异常 */
 const HEARTBEAT_TIMEOUT_MS = 3000;
+/** 服务发现超过这个时间就给用户一个提示（不改变连接状态） */
+const DISCOVERY_SLOW_MS = 4000;
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -39,6 +47,7 @@ export class CdrBle {
     this.cmdChar = null;
     this.evtChar = null;
     this.state = 'disconnected'; // disconnected | connecting | connected
+    this.ready = false; // 服务发现 + EVT 订阅是否完成
     this.deviceName = '';
     this.lastEventAt = 0;
     this.lastEventRaw = '';
@@ -80,6 +89,14 @@ export class CdrBle {
     this._emit('state', state);
   }
 
+  _log(msg) {
+    this._emit('log', msg);
+  }
+
+  _warn(msg) {
+    this._emit('warn', msg);
+  }
+
   get connected() {
     return this.state === 'connected';
   }
@@ -88,6 +105,7 @@ export class CdrBle {
   /**
    * 弹出浏览器设备选择器并连接。
    * 必须在用户手势（点击）里调用，否则 requestDevice 会抛 SecurityError。
+   * 注意：GATT 连上就返回，服务发现异步进行；慢的订阅不会阻塞界面。
    */
   async connect() {
     if (!navigator.bluetooth) {
@@ -95,42 +113,84 @@ export class CdrBle {
     }
 
     this._setState('connecting');
+    this._log('打开设备选择器…');
+
+    let device;
     try {
-      const device = await navigator.bluetooth.requestDevice({
+      device = await navigator.bluetooth.requestDevice({
         // 两个过滤器是"或"关系：广播名或服务 UUID 命中任一即可
         filters: [{ namePrefix: DEVICE_NAME }, { services: [UUID.service] }],
         optionalServices: [UUID.service],
       });
+    } catch (err) {
+      this._setState('disconnected');
+      throw err;
+    }
 
-      this.device = device;
-      this.deviceName = device.name || DEVICE_NAME;
-      device.removeEventListener('gattserverdisconnected', this._onDisconnected);
-      device.addEventListener('gattserverdisconnected', this._onDisconnected);
+    this.device = device;
+    this.deviceName = device.name || DEVICE_NAME;
+    device.removeEventListener('gattserverdisconnected', this._onDisconnected);
+    device.addEventListener('gattserverdisconnected', this._onDisconnected);
 
-      await this._openGatt();
-      this._setState('connected');
-      this._startHeartbeatWatch();
-      this._emit('device', this.deviceName);
-      return this.deviceName;
+    this._log(`已选择 ${this.deviceName}，正在建立 GATT 连接…`);
+
+    let server;
+    try {
+      server = await device.gatt.connect();
     } catch (err) {
       await this._teardown();
       this._setState('disconnected');
       throw err;
     }
-  }
 
-  async _openGatt() {
-    const server = await this.device.gatt.connect();
     this.server = server;
 
-    const service = await server.getPrimaryService(UUID.service);
-    this.cmdChar = await service.getCharacteristic(UUID.cmd);
-    this.evtChar = await service.getCharacteristic(UUID.evt);
+    // ★ 关键：GATT 连上就宣布已连接，不等服务发现
+    this._setState('connected');
+    this._emit('device', this.deviceName);
+    this._startHeartbeatWatch();
+    this._log('GATT 已连接');
 
-    // 订阅 EVT：固件连接后先发 READY，之后 1Hz HB
-    this.evtChar.removeEventListener('characteristicvaluechanged', this._onCharacteristic);
-    this.evtChar.addEventListener('characteristicvaluechanged', this._onCharacteristic);
-    await this.evtChar.startNotifications();
+    // 服务发现在后台跑，失败只告警，不推翻"已连接"
+    this._discover().catch(() => {});
+    return this.deviceName;
+  }
+
+  /**
+   * 发现服务 / 取特征 / 订阅通知。慢或失败都不影响已连接状态。
+   */
+  async _discover() {
+    const startedAt = Date.now();
+    const slowTimer = setTimeout(() => {
+      if (!this.ready && this.connected) {
+        this._warn('服务发现较慢（超过 4 秒），仍在等待…');
+      }
+    }, DISCOVERY_SLOW_MS);
+
+    try {
+      this._log('发现服务…');
+      const service = await this.server.getPrimaryService(UUID.service);
+
+      this._log('获取 CMD 特征…');
+      this.cmdChar = await service.getCharacteristic(UUID.cmd);
+
+      this._log('获取 EVT 特征…');
+      const evt = await service.getCharacteristic(UUID.evt);
+      this.evtChar = evt;
+      evt.removeEventListener('characteristicvaluechanged', this._onCharacteristic);
+      evt.addEventListener('characteristicvaluechanged', this._onCharacteristic);
+
+      this._log('订阅 EVT 通知…');
+      await evt.startNotifications();
+
+      this.ready = true;
+      this._log(`通道就绪（${Date.now() - startedAt}ms）`);
+      this._emit('ready');
+    } catch (err) {
+      this._warn(`服务发现失败：${err.message || err}（可断开后重连）`);
+    } finally {
+      clearTimeout(slowTimer);
+    }
   }
 
   /** 主动断开。固件在 onDisconnect 里会重新广播，可再次连接。 */
@@ -142,6 +202,7 @@ export class CdrBle {
   async _teardown() {
     this._stopHeartbeatWatch();
     this._carry = new Uint8Array(0);
+    this.ready = false;
     try {
       if (this.evtChar) {
         this.evtChar.removeEventListener('characteristicvaluechanged', this._onCharacteristic);
@@ -169,6 +230,7 @@ export class CdrBle {
     this.evtChar = null;
     this.server = null;
     this._carry = new Uint8Array(0);
+    this.ready = false;
     this._setState('disconnected');
     this._emit('disconnected', { unexpected: wasConnected });
   }
@@ -197,7 +259,8 @@ export class CdrBle {
    * @param {number} side SIDE_BOTH / SIDE_LEFT / SIDE_RIGHT
    */
   async send(text, side = SIDE_BOTH) {
-    if (!this.connected || !this.cmdChar) throw new Error('未连接');
+    if (!this.connected) throw new Error('未连接');
+    if (!this.cmdChar) throw new Error('CMD 特征尚未就绪，请稍等一秒再试');
     const frame = encodeCmd(side, text);
     const chunks = chunkForMtu(frame, CHUNK_MTU);
     for (let i = 0; i < chunks.length; i++) {
@@ -208,7 +271,7 @@ export class CdrBle {
   }
 
   async _writeChunk(chunk) {
-    const payload = chunk.slice(); // Chrome 要求 ArrayBuffer / BufferSource，复制避免视图复用问题
+    const payload = chunk.slice(); // Chrome 要求 BufferSource，复制避免视图复用问题
     if (this.cmdChar.writeValueWithoutResponse) {
       try {
         await this.cmdChar.writeValueWithoutResponse(payload);

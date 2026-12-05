@@ -108,6 +108,7 @@ function renderConnecting() {
 function renderConnected(name) {
   setPill('已连接', 'pill-on');
   setLink('已连接', 'dot-on');
+  setHeartbeat('订阅中…', 'dot-warn');
   el.deviceName.textContent = name || DEVICE_NAME;
   el.stDevice.textContent = name || DEVICE_NAME;
   el.btnConnect.hidden = true;
@@ -174,6 +175,19 @@ ble.on('disconnected', ({ unexpected }) => {
   } else {
     appendLog('tx', '已断开');
   }
+});
+
+// 连接过程中的诊断信息（哪一步慢/卡住一眼能看到）
+ble.on('log', (msg) => appendLog('tx', msg));
+
+ble.on('warn', (msg) => {
+  appendLog('err', msg);
+  toast(msg, true);
+});
+
+ble.on('ready', () => {
+  appendLog('ok', '通道就绪（EVT 已订阅）');
+  setHeartbeat('等待 READY', 'dot-warn');
 });
 
 // ---------------------------------------------------------------- 交互

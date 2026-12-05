@@ -10,7 +10,7 @@
 //
 // 注意：改任何前端文件后要把 CACHE_VERSION 加一，否则手机可能继续用旧缓存。
 
-const CACHE_VERSION = 'cdr01v2-v1';
+const CACHE_VERSION = 'cdr01v2-v2';
 
 const PRECACHE = [
   './',
