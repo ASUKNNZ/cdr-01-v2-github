@@ -35,6 +35,8 @@ const CHUNK_MTU = 23;
 const CHUNK_GAP_MS = 4;
 /** 超过这个时间没有任何 EVT（含 HB）判定链路异常 */
 const HEARTBEAT_TIMEOUT_MS = 3000;
+/** 发送队列上限：超过说明已经跟不上，丢弃最旧的动作 */
+const MAX_QUEUE = 24;
 /** 服务发现超过这个时间就给用户一个提示（不改变连接状态） */
 const DISCOVERY_SLOW_MS = 4000;
 
@@ -69,7 +71,11 @@ export class CdrBle {
     this._listeners = new Map();
     this._hbTimer = null;
     this._linkLost = false;
-    this._sendChain = Promise.resolve(); // 串行化所有写入
+    // 显式发送队列（替代原来的 promise 链）：
+    // 可以统计积压、丢弃过期动作、在断线时统一清空。
+    this._queue = [];
+    this._draining = false;
+    this._stats = { sent: 0, failed: 0, dropped: 0, lastError: '', lastSentAt: 0 };
     this._onDisconnected = this._onDisconnected.bind(this);
     this._onCharacteristic = this._onCharacteristic.bind(this);
   }
@@ -275,6 +281,7 @@ export class CdrBle {
   }
 
   _onDisconnected() {
+    this.clearQueue('BLE 已断开');
     const wasConnected = this.state === 'connected' || this.state === 'connecting';
     const manual = this._manualDisconnect;
     this._stopHeartbeatWatch();
@@ -313,26 +320,99 @@ export class CdrBle {
    * @param {string} text 例如 "POINT 0 0 0 300"
    * @param {number} side SIDE_BOTH / SIDE_LEFT / SIDE_RIGHT
    */
-  send(text, side = SIDE_BOTH) {
-    const run = async () => {
-      if (!this.connected) throw new Error('未连接');
-      if (!this.cmdChar) throw new Error('CMD 特征尚未就绪，请稍等一秒再试');
-      const frame = encodeCmd(side, text);
-      const chunks = chunkForMtu(frame, CHUNK_MTU);
-      for (let i = 0; i < chunks.length; i++) {
-        await this._writeChunk(chunks[i]);
-        if (i < chunks.length - 1) await sleep(CHUNK_GAP_MS);
+  /**
+   * 入队一条命令并返回 Promise。
+   * @param {string} text
+   * @param {number} side
+   * @param {{ttlMs?:number}} options ttlMs>0 时，超过时限的积压动作会被丢弃
+   */
+  send(text, side = SIDE_BOTH, options = {}) {
+    return new Promise((resolve, reject) => {
+      if (!this.connected) {
+        reject(new Error('未连接'));
+        return;
       }
-      return frame.length;
-    };
+      this._queue.push({
+        text,
+        side,
+        ts: Date.now(),
+        ttlMs: options.ttlMs || 0,
+        resolve,
+        reject,
+      });
 
-    const task = this._sendChain.then(run, run);
-    // 链上只保留"吞掉错误"的版本，避免一次失败卡死后续所有发送
-    this._sendChain = task.then(
-      () => undefined,
-      () => undefined
-    );
-    return task;
+      // 积压保护：动作有时效性，堆太多说明已经跟不上，丢最旧的
+      while (this._queue.length > MAX_QUEUE) {
+        const dropped = this._queue.shift();
+        this._stats.dropped++;
+        dropped.reject(new Error('队列积压，已丢弃过期动作'));
+      }
+
+      this._drain();
+    });
+  }
+
+  get queueLength() {
+    return this._queue.length;
+  }
+
+  get stats() {
+    return { ...this._stats, queue: this._queue.length };
+  }
+
+  /** 断线/停止时清空队列，避免向不存在的连接继续发送 */
+  clearQueue(reason = '队列已清空') {
+    const items = this._queue.splice(0, this._queue.length);
+    for (const item of items) {
+      this._stats.dropped++;
+      item.reject(new Error(reason));
+    }
+    return items.length;
+  }
+
+  async _drain() {
+    if (this._draining) return;
+    this._draining = true;
+
+    try {
+      while (this._queue.length) {
+        const item = this._queue[0];
+
+        if (!this.connected || !this.cmdChar) {
+          this._queue.shift();
+          this._stats.failed++;
+          this._stats.lastError = '连接不可用';
+          item.reject(new Error('连接不可用'));
+          continue;
+        }
+
+        if (item.ttlMs && Date.now() - item.ts > item.ttlMs) {
+          this._queue.shift();
+          this._stats.dropped++;
+          item.reject(new Error('动作已过期'));
+          continue;
+        }
+
+        this._queue.shift();
+        try {
+          const frame = encodeCmd(item.side, item.text);
+          const chunks = chunkForMtu(frame, CHUNK_MTU);
+          for (let i = 0; i < chunks.length; i++) {
+            await this._writeChunk(chunks[i]);
+            if (i < chunks.length - 1) await sleep(CHUNK_GAP_MS);
+          }
+          this._stats.sent++;
+          this._stats.lastSentAt = Date.now();
+          item.resolve(frame.length);
+        } catch (err) {
+          this._stats.failed++;
+          this._stats.lastError = err.message || String(err);
+          item.reject(err);
+        }
+      }
+    } finally {
+      this._draining = false;
+    }
   }
 
   async _writeChunk(chunk) {

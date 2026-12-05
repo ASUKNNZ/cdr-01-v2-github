@@ -40,6 +40,11 @@ const el = {
   csvInput: $('csv-input'),
   mediaStatus: $('media-status'),
   csvStatus: $('csv-status'),
+  syncOffset: $('sync-offset'),
+  syncOffsetInput: $('sync-offset-input'),
+  syncOffsetValue: $('sync-offset-value'),
+  btnOffsetReset: $('btn-offset-reset'),
+  diagPanel: $('diag-panel'),
   health: $('health'),
   healthSummary: $('health-summary'),
   healthList: $('health-list'),
@@ -77,32 +82,112 @@ let toastTimer = null;
 const MEDIA = { el: null, kind: 'none', url: null, fileName: '' };
 const mediaEl = () => MEDIA.el;
 const hasMedia = () => Boolean(MEDIA.el);
-const clip = { rows: [], name: '' };
-let clockStart = 0; // performance.now() 起点
-let clockBase = 0; // 起播（或上一次暂停/拖动）时的脚本时间 ms
-let playing = false; // 是否处于播放中（决定时间轴是否推进）
-
+const clip = { rows: [], name: '', errors: [], stats: null };
 const SIDE_LABEL = { [SIDE_BOTH]: '双侧', [SIDE_LEFT]: '左', [SIDE_RIGHT]: '右' };
+
+// ---------------------------------------------------------------- 同步状态
+// 各模块独立管理，不用一个 playing 布尔值代替全部状态。
+const SYNC = {
+  media: 'empty', // empty | loaded | playing | paused | ended | error
+  csv: 'empty',   // empty | ready | running | done | error
+  sync: 'idle',   // idle | ready | running | error
+};
+
+const OFFSET_KEY = 'cdr01v2.syncOffset';
+const OFFSET_MIN = -500;
+const OFFSET_MAX = 500;
+const OFFSET_STEP = 10;
+const TICK_MS = 20;            // 调度节拍，独立于 UI 渲染
+const SEEK_DEBOUNCE_MS = 120;  // 快速连续拖动只认最后一次
+
+let playing = false;
+let clockStart = 0;
+let clockBase = 0;
+let schedTimer = null;
+let seekTimer = null;
+let lastDiagAt = 0;
+let offsetMs = 0;
 
 const player = new CsvPlayer({
   onCommand: (side, text) => {
     // 脚本播放永远按列分侧，不受"手动目标侧"影响。
-    // 未连接时静默跳过：否则每条事件都会抛错，把日志刷屏。
+    // ttlMs：动作有时效性，积压超过 600ms 的直接丢弃，避免追赶媒体时间。
     if (!ble.connected) return;
-    ble.send(text, side).catch((err) => appendLog('err', `脚本下发失败：${err.message}`));
+    ble.send(text, side, { ttlMs: 600 }).catch(() => {
+      // 失败已经在 ble 统计里计数，这里不逐条刷日志
+    });
   },
-  onProgress: () => renderProgress(),
+  onProgress: (info) => {
+    renderProgress(info);
+  },
   onEnd: () => {
-    appendLog('ok', '脚本播放结束，已发送 STOP');
-    sendStop();
-    stopPlayback(false);
+    // CSV 播完：停在原地，发 STOP，但不重置媒体位置
+    if (ble.connected) {
+      sendStop();
+      appendLog('ok', '脚本播放结束，已发送 STOP');
+    } else {
+      appendLog('err', '脚本播放结束（BLE 未连接，无法发送 STOP）');
+    }
+    playing = false;
+    stopScheduler();
+    SYNC.csv = 'done';
+    SYNC.sync = 'idle';
+    updatePlayUI();
   },
-  onSeek: ({ left, right }, jumpMs) => {
-    if (left) ble.send(left, SIDE_LEFT).catch(() => {});
-    if (right) ble.send(right, SIDE_RIGHT).catch(() => {});
-    appendLog('tx', `跳转 ${(jumpMs / 1000).toFixed(1)}s，补发两侧最近命令`);
+  onSkip: ({ skipped }) => {
+    appendLog('tx', `跳过 ${skipped} 条过期动作（时间跳变）`);
   },
+  onSeek: () => {},
 });
+
+// ---------------------------------------------------------------- 同步偏移
+function clampOffset(ms) {
+  const v = Math.round(Number(ms) / OFFSET_STEP) * OFFSET_STEP;
+  return Math.max(OFFSET_MIN, Math.min(OFFSET_MAX, Number.isFinite(v) ? v : 0));
+}
+
+function loadSavedOffset() {
+  try {
+    const raw = window.localStorage.getItem(OFFSET_KEY);
+    offsetMs = raw === null ? 0 : clampOffset(Number(raw));
+  } catch (_) {
+    offsetMs = 0;
+  }
+  return offsetMs;
+}
+
+function persistOffset() {
+  try {
+    window.localStorage.setItem(OFFSET_KEY, String(offsetMs));
+  } catch (_) {
+    /* 隐私模式下写不进去，忽略 */
+  }
+}
+
+function setOffset(ms, { log = true } = {}) {
+  const next = clampOffset(ms);
+  if (next === offsetMs) return;
+  offsetMs = next;
+  persistOffset();
+
+  if (el.syncOffset) el.syncOffset.value = String(offsetMs);
+  if (el.syncOffsetInput) el.syncOffsetInput.value = String(offsetMs);
+  if (el.syncOffsetValue) {
+    el.syncOffsetValue.textContent = `${offsetMs > 0 ? '+' : ''}${offsetMs} ms`;
+  }
+
+  // 偏移改变后：重设调度基准，避免把这段时间当成"跳变"
+  player.lastTickMs = effectiveTimeMs();
+
+  if (log) {
+    appendLog('tx', `同步偏移 ${offsetMs > 0 ? '+' : ''}${offsetMs}ms（正数=动作延后）`);
+  }
+}
+
+/** 有效同步时间 = 媒体（或本地）时间 - 偏移 */
+function effectiveTimeMs() {
+  return positionMs() - offsetMs;
+}
 
 // ---------------------------------------------------------------- 基础 UI
 function toast(message, isError = false) {
@@ -333,8 +418,27 @@ async function sendCommand(text, side = currentSide) {
 }
 
 function sendStop() {
-  if (ble.connected) ble.send('STOP', SIDE_BOTH).catch(() => {});
+  if (ble.connected) return ble.send('STOP', SIDE_BOTH).catch(() => {});
+  return Promise.resolve();
 }
+
+// ---------------------------------------------------------------- 偏移控件
+el.syncOffset.addEventListener('input', () => setOffset(Number(el.syncOffset.value)));
+el.syncOffsetInput.addEventListener('change', () => {
+  setOffset(Number(el.syncOffsetInput.value));
+  el.syncOffsetInput.value = String(offsetMs);
+});
+el.btnOffsetReset.addEventListener('click', () => {
+  setOffset(0);
+  toast('同步偏移已归零');
+});
+
+// BLE 掉线时立刻停止调度
+ble.on('state', ({ state }) => {
+  if ((state === 'disconnected' || state === 'error') && playing) {
+    handleBleLoss(state === 'error' ? 'BLE 连接失败' : 'BLE 已断开');
+  }
+});
 
 document.querySelectorAll('[data-cmd]').forEach((btn) => {
   btn.addEventListener('click', () => sendCommand(btn.dataset.cmd));
@@ -469,41 +573,78 @@ function renderHealth(rows) {
 }
 
 async function loadCsv(file) {
+  // 播放中换文件：先安全停机，避免旧脚本游标继续跑
+  if (playing) {
+    appendLog('err', '播放中更换 CSV，已先停止当前播放');
+    stopPlayback(true);
+  }
+
+  SYNC.csv = 'parsing';
   try {
     const text = await file.text();
-    const { rows, warnings, skipped } = parseCsv(text);
-    if (!rows.length) {
-      toast('CSV 里没有有效事件', true);
-      appendLog('err', `${file.name}：没有解析到有效行`);
-      el.health.hidden = true; // 别把上一份脚本的体检结果留在页面上
+    const { rows, warnings, errors, skipped, stats } = parseCsv(text);
+
+    if (errors.length || !rows.length) {
+      SYNC.csv = 'error';
+      clip.rows = [];
+      clip.name = '';
+      clip.errors = errors.length ? errors : ['没有有效动作'];
+      player.load([]);
+      el.health.hidden = true;
+      if (el.csvStatus) el.csvStatus.textContent = '解析失败';
+      appendLog('err', `${file.name} 解析失败：${clip.errors.join('；')}`);
+      toast('CSV 解析失败', true);
+      updatePlayUI();
       return;
     }
+
     clip.rows = rows;
     clip.name = file.name;
+    clip.errors = [];
+    clip.stats = stats;
     player.load(rows);
+
+    SYNC.csv = 'ready';
     appendLog('ok', `载入脚本 ${file.name}：${summarize(rows)}`);
-    for (const w of warnings.slice(0, 5)) appendLog('err', `CSV 警告：${w}`);
+    if (stats.duplicates) appendLog('err', `CSV：${stats.duplicates} 个重复时间戳`);
+    if (stats.unsorted) appendLog('tx', `CSV：${stats.unsorted} 处时间倒序，已排序`);
+    for (const w of warnings.slice(0, 5)) appendLog('tx', `CSV：${w}`);
     if (skipped > 5) appendLog('err', `CSV 共跳过 ${skipped} 行`);
+
     if (el.csvStatus) {
-      el.csvStatus.textContent = `${rows.length} 条 · ${truncateName(file.name, 14)}`;
+      const size = `${(file.size / 1024).toFixed(1)}KB`;
+      el.csvStatus.textContent = `${rows.length} 条 · ${size}`;
       el.csvStatus.title = file.name;
     }
+
     renderClipInfo();
-    renderProgress();
+    renderProgress(player.info(0));
     renderHealth(rows);
-    enablePlayback(rows.length > 0);
+    updatePlayUI();
   } catch (err) {
+    SYNC.csv = 'error';
     appendLog('err', `读取 CSV 失败：${err.message}`);
+    toast('读取 CSV 失败', true);
   }
 }
 
 function loadMedia(file) {
+  // 播放中换媒体：先安全停机
+  if (playing) {
+    appendLog('err', '播放中更换媒体，已先停止当前播放');
+    stopPlayback(true);
+  }
+
   if (MEDIA.url) URL.revokeObjectURL(MEDIA.url);
   MEDIA.url = URL.createObjectURL(file);
   MEDIA.fileName = file.name;
+  MEDIA.size = file.size;
 
   const isAudio =
     file.type.startsWith('audio/') || /\.(mp3|m4a|aac|wav|ogg|oga|flac|opus)$/i.test(file.name);
+
+  // 换媒体前解绑旧的 ended 监听，避免重复触发
+  if (MEDIA.el) MEDIA.el.removeEventListener('ended', onMediaEnded);
 
   if (isAudio) {
     MEDIA.kind = 'audio';
@@ -521,13 +662,17 @@ function loadMedia(file) {
     el.video.load();
   }
 
+  MEDIA.el.addEventListener('ended', onMediaEnded);
+  SYNC.media = 'loaded';
+
   if (el.mediaStatus) {
-    el.mediaStatus.textContent = `${isAudio ? '音频' : '视频'} · ${truncateName(file.name, 18)}`;
+    const size = `${(file.size / 1024 / 1024).toFixed(1)}MB`;
+    el.mediaStatus.textContent = `${isAudio ? '音频' : '视频'} · ${size}`;
     el.mediaStatus.title = file.name;
   }
   appendLog('ok', `载入${isAudio ? '音频' : '视频'} ${file.name}`);
   renderClipInfo();
-  enablePlayback(true);
+  updatePlayUI();
 }
 
 function renderClipInfo() {  const parts = [];
@@ -543,62 +688,183 @@ function enablePlayback(on) {
 }
 
 // ---------------------------------------------------------------- 播放控制
+// ---------------------------------------------------------------- 调度器
+function startScheduler() {
+  stopScheduler();
+  schedTimer = setInterval(scheduleTick, TICK_MS);
+}
+
+function stopScheduler() {
+  if (schedTimer) {
+    clearInterval(schedTimer);
+    schedTimer = null;
+  }
+}
+
+function scheduleTick() {
+  if (!player.running) return;
+  if (!ble.connected) {
+    // BLE 掉了立刻停表，别继续往空气里发命令
+    handleBleLoss('调度中检测到 BLE 断开');
+    return;
+  }
+  player.tick(effectiveTimeMs());
+}
+
+/** BLE 异常时统一收尾 */
+function handleBleLoss(reason) {
+  playing = false;
+  player.pause();
+  stopScheduler();
+  SYNC.sync = 'error';
+  SYNC.csv = clip.rows.length ? 'ready' : 'empty';
+  if (ble.connected) {
+    sendStop();
+    appendLog('err', `${reason}，已尝试发送 STOP`);
+  } else {
+    appendLog('err', `${reason}，无法发送 STOP（设备是否已停未知）`);
+  }
+  updatePlayUI();
+}
+
+// ---------------------------------------------------------------- 播放前检查
+function playableProblems() {
+  const problems = [];
+  if (!clip.rows.length) problems.push('没有可播放的 CSV 动作');
+  if (clip.errors && clip.errors.length) problems.push(...clip.errors);
+  if (!ble.connected) problems.push('设备未连接');
+  return problems;
+}
+
+function updatePlayUI() {
+  const ready = clip.rows.length > 0;
+  el.btnPlay.disabled = !ready || playing;
+  el.btnPause.disabled = !playing;
+  el.btnStop.disabled = !ready && !playing;
+  el.btnPlay.textContent = playing ? '播放中' : '播放';
+  setMode(playing ? '脚本播放' : '手动');
+}
+
+// ---------------------------------------------------------------- 播放
 el.btnPlay.addEventListener('click', async () => {
-  if (!clip.rows.length && !hasMedia()) return;
-  setMode('脚本播放');
+  if (playing) return; // 连点保护
+
+  const problems = playableProblems();
+  if (problems.length) {
+    toast(problems[0], true);
+    appendLog('err', `无法播放：${problems.join('；')}`);
+    return;
+  }
 
   if (hasMedia()) {
     try {
       await mediaEl().play();
     } catch (err) {
-      appendLog('err', `视频播放失败：${err.message}`);
+      SYNC.media = 'error';
+      appendLog('err', `媒体播放失败：${err.message}`);
+      toast('媒体播放失败', true);
+      return;
     }
+    SYNC.media = 'playing';
   }
 
-  // 起点：视频用 currentTime，无视频用当前拖动位置
   clockBase = positionMs();
   clockStart = performance.now();
   playing = true;
-  player.play(clockBase);
-  appendLog('tx', `开始播放（${hasMedia() ? MEDIA.kind + '时钟' : '本地时钟'}，从 ${formatTime(clockBase)} 起）`);
+  player.start(clockBase);
+  SYNC.csv = 'running';
+  SYNC.sync = 'running';
+
+  startScheduler();
+  updatePlayUI();
+  appendLog(
+    'tx',
+    `开始播放（${hasMedia() ? MEDIA.kind + '时钟' : '本地时钟'}，偏移 ${offsetMs > 0 ? '+' : ''}${offsetMs}ms）`
+  );
 });
 
 el.btnPause.addEventListener('click', () => {
-  clockBase = positionMs(); // 冻结在当前位置
+  if (!playing) return;
+  clockBase = positionMs();
   playing = false;
   player.pause();
+  stopScheduler();
   if (hasMedia()) mediaEl().pause();
+
+  SYNC.media = hasMedia() ? 'paused' : 'empty';
+  SYNC.csv = 'ready';
+  SYNC.sync = 'idle';
+
   sendStop();
-  setMode('手动');
+  updatePlayUI();
   appendLog('tx', `暂停于 ${formatTime(clockBase)}，已发送 STOP`);
 });
 
 el.btnStop.addEventListener('click', () => {
   stopPlayback(true);
-  setMode('手动');
 });
 
 function stopPlayback(sendStopCommand) {
   playing = false;
   player.stop();
+  stopScheduler();
+
   if (hasMedia()) {
     mediaEl().pause();
-    mediaEl().currentTime = 0;
+    try {
+      mediaEl().currentTime = 0;
+    } catch (_) {
+      /* 媒体还没 ready */
+    }
   }
   clockBase = 0;
   clockStart = performance.now();
+
+  SYNC.media = hasMedia() ? 'loaded' : 'empty';
+  SYNC.csv = clip.rows.length ? 'ready' : 'empty';
+  SYNC.sync = 'idle';
+
   if (sendStopCommand) {
-    sendStop();
-    appendLog('tx', '停止播放，已发送 STOP');
+    if (ble.connected) {
+      sendStop();
+      appendLog('tx', '停止播放，已发送 STOP');
+    } else {
+      appendLog('err', '停止播放（BLE 未连接，无法发送 STOP）');
+    }
   }
+
   el.seek.value = '0';
   el.timeNow.textContent = formatTime(0);
+  updatePlayUI();
 }
 
-// 进度条拖动
-// 两个坑：
-//  1) input 事件在拖动过程中会连续触发，每次都 seek 会反复补发命令 → 只在松手(change)时执行
-//  2) loop() 每帧回写 seek.value，会把正在拖的滑块拽回去 → 拖动期间用 seeking 挡住
+/** 媒体自然结束 */
+function onMediaEnded() {
+  const wasPlaying = playing;
+  playing = false;
+  player.pause();
+  stopScheduler();
+
+  SYNC.media = 'ended';
+  SYNC.csv = player.cursor >= player.total ? 'done' : 'ready';
+  SYNC.sync = 'idle';
+
+  if (ble.connected) {
+    sendStop();
+    appendLog('ok', '媒体播放结束，已发送 STOP');
+  } else {
+    appendLog('err', '媒体播放结束，但 BLE 未连接，无法确认设备是否停止');
+    toast('媒体已结束，但设备未连接，请手动确认', true);
+  }
+
+  clockBase = totalMs();
+  clockStart = performance.now();
+  updatePlayUI();
+  if (wasPlaying) renderProgress(player.info(clockBase));
+}
+
+// ---------------------------------------------------------------- 进度条
+// 拖动时只更新显示；松手后防抖执行 seek；快速连续拖动只认最后一次。
 let seeking = false;
 
 el.seek.addEventListener('pointerdown', () => {
@@ -614,31 +880,56 @@ el.seek.addEventListener('input', () => {
 });
 
 el.seek.addEventListener('change', () => {
-  applySeek();
   seeking = false;
+  clearTimeout(seekTimer);
+  seekTimer = setTimeout(applySeek, SEEK_DEBOUNCE_MS);
 });
 
 function applySeek() {
   const total = totalMs();
   if (total <= 0) return;
   const target = (Number(el.seek.value) / 1000) * total;
-  const before = currentOffsetMs();
-
-  clockBase = target;
-  clockStart = performance.now();
-  player.seek(target, before);
 
   if (hasMedia()) {
     try {
       mediaEl().currentTime = target / 1000;
     } catch (_) {
-      /* 媒体还没 ready，忽略 */
+      /* 媒体未就绪 */
     }
   }
+
+  // 关键：只重算游标，不补发历史动作
+  player.seek(target);
+  player.lastTickMs = target - offsetMs;
+  clockBase = target;
+  clockStart = performance.now();
+
   el.timeNow.textContent = formatTime(target);
+  appendLog('tx', `跳转到 ${formatTime(target)}（游标 ${player.cursor}/${player.total}）`);
 }
 
-/** 当前应显示的脚本时间（ms）。未播放时冻结在时钟基点，不再随 performance.now() 增长。 */
+// 重新对齐：把游标对齐到媒体当前位置，并补发两侧最近一条命令保持姿态
+el.btnRealign.addEventListener('click', () => {
+  if (!clip.rows.length) {
+    toast('先载入 CSV 脚本', true);
+    return;
+  }
+  const now = positionMs();
+  player.seek(now);
+  player.lastTickMs = now - offsetMs;
+
+  const { left, right } = player.lastCommandsBefore(player.cursor);
+  if (left) ble.send(left, SIDE_LEFT).catch(() => {});
+  if (right) ble.send(right, SIDE_RIGHT).catch(() => {});
+
+  const sides = [left && '左', right && '右'].filter(Boolean).join('+');
+  appendLog('tx', sides
+    ? `已对齐到 ${formatTime(now)}，补发 ${sides} 侧最近命令`
+    : `已对齐到 ${formatTime(now)}（之前没有命令可补发）`);
+  toast(sides ? `已对齐并补发${sides}侧命令` : '已对齐');
+});
+
+/** 当前媒体/本地时间（ms）。未播放时冻结，不随墙钟增长。 */
 function positionMs() {
   if (hasMedia()) {
     const t = mediaEl().currentTime;
@@ -648,26 +939,20 @@ function positionMs() {
   return clockBase;
 }
 
-/** 与上面同义，供 seek 计算跨度使用 */
-function currentOffsetMs() {
-  return positionMs();
-}
-
-/** 时间轴总长：CSV 时长与视频时长取较大者；都没载入时为 0 */
+/** 时间轴总长：CSV 与媒体取较大者 */
 function totalMs() {
   const csvTotal = clip.rows.length ? player.duration : 0;
-  const videoTotal =
+  const mediaTotal =
     hasMedia() && Number.isFinite(mediaEl().duration) ? mediaEl().duration * 1000 : 0;
-  return Math.max(csvTotal, videoTotal, 0);
+  return Math.max(csvTotal, mediaTotal, 0);
 }
 
-// ---------------------------------------------------------------- 渲染循环
+// ---------------------------------------------------------------- UI 渲染循环
+// 只管显示，不负责调度
 function loop() {
   const loaded = clip.rows.length > 0 || hasMedia();
   const total = loaded ? totalMs() : 0;
   const now = loaded ? positionMs() : 0;
-
-  if (player.playing) player.update(now);
 
   if (total > 0) {
     el.seek.disabled = false;
@@ -675,21 +960,47 @@ function loop() {
       el.seek.value = String(Math.min(1000, Math.round((now / total) * 1000)));
     }
   } else {
-    // 没载入内容：进度条停在 0 且禁用，时间显示归零
     el.seek.disabled = true;
     el.seek.value = '0';
   }
   el.timeNow.textContent = formatTime(now);
   el.timeTotal.textContent = formatTime(total);
 
+  // 诊断面板 4Hz 刷新，不影响调度
+  const t = performance.now();
+  if (t - lastDiagAt > 250) {
+    lastDiagAt = t;
+    updateDiagnostics(now);
+  }
+
   requestAnimationFrame(loop);
 }
 
-function renderProgress() {
-  const { index, total } = player.progress;
-  if (clip.rows.length) {
-    el.playHint.textContent = `已下发 ${index}/${total} 条事件`;
-  }
+function renderProgress(info) {
+  if (!clip.rows.length) return;
+  el.playHint.textContent = `已下发 ${info.executed} / ${info.total} 条动作`;
+}
+
+// ---------------------------------------------------------------- 诊断面板
+function updateDiagnostics(now) {
+  if (!el.diagPanel) return;
+  const set = (id, v) => {
+    const node = document.getElementById(id);
+    if (node) node.textContent = v;
+  };
+  const st = ble.stats;
+  set('diag-media', formatTime(now));
+  set('diag-effective', formatTime(now - offsetMs));
+  set('diag-cursor', `${player.cursor} / ${player.total}`);
+  set('diag-executed', String(player.executed));
+  set('diag-pending', String(player.pending));
+  set('diag-offset', `${offsetMs > 0 ? '+' : ''}${offsetMs} ms`);
+  set('diag-queue', String(st.queue));
+  set('diag-sent', String(st.sent));
+  set('diag-failed', String(st.failed));
+  set('diag-dropped', String(st.dropped));
+  set('diag-lasterr', st.lastError || '—');
+  set('diag-state', `${SYNC.media} / ${SYNC.csv} / ${SYNC.sync}`);
 }
 
 // ---------------------------------------------------------------- 预设动作
@@ -841,7 +1152,17 @@ function boot() {
   el.timeTotal.textContent = formatTime(0);
   el.timeNow.textContent = formatTime(0);
   el.seek.disabled = true;
-  enablePlayback(false);
+
+  // 恢复上次的同步偏移并同步到两个控件
+  loadSavedOffset();
+  if (el.syncOffset) el.syncOffset.value = String(offsetMs);
+  if (el.syncOffsetInput) el.syncOffsetInput.value = String(offsetMs);
+  if (el.syncOffsetValue) {
+    el.syncOffsetValue.textContent = `${offsetMs > 0 ? '+' : ''}${offsetMs} ms`;
+  }
+
+  updatePlayUI();
+  updateDiagnostics(0);
   requestAnimationFrame(loop);
 
   if (!supported || !secure) {
@@ -859,9 +1180,22 @@ function boot() {
 
   applyBleState();
   renderPresets();
-  appendLog('tx', 'web build v15 · 就绪，点击"连接 CDR01v2"');
+  appendLog('tx', 'web build v17 · 就绪，点击"连接 CDR01v2"');
   registerServiceWorker();
 }
+
+// 页面切后台再回来：不补发历史动作，直接按当前媒体时间重新对齐
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState !== 'visible') return;
+  if (!player.running) return;
+  const now = effectiveTimeMs();
+  const gap = now - player.lastTickMs;
+  if (gap > 1500) {
+    appendLog('tx', `页面恢复前台，间隔 ${(gap / 1000).toFixed(1)}s，已跳过错过的动作`);
+    player.seek(now);
+    player.lastTickMs = now;
+  }
+});
 
 function registerServiceWorker() {
   if (!('serviceWorker' in navigator)) return;

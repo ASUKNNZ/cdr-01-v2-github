@@ -9,7 +9,7 @@
   <link rel="manifest" href="./manifest.json" />
   <link rel="apple-touch-icon" href="./assets/icons/icon-192.png" />
   <meta name="mobile-web-app-capable" content="yes" />
-  <link rel="stylesheet" href="./assets/css/style.css?v=16" />
+  <link rel="stylesheet" href="./assets/css/style.css?v=17" />
 </head>
 <body>
   <header class="topbar">
@@ -146,6 +146,19 @@
         <span class="mono" id="time-total">00:00.0</span>
       </div>
 
+      <div class="field-group">
+        <label class="field-label" for="sync-offset">
+          同步偏移 <span id="sync-offset-value" class="mono offset-value">0 ms</span>
+        </label>
+        <div class="offset-row">
+          <input id="sync-offset" type="range" min="-500" max="500" step="10" value="0" />
+          <input id="sync-offset-input" class="input offset-input" type="number"
+                 min="-500" max="500" step="10" value="0" inputmode="numeric" />
+          <button id="btn-offset-reset" class="btn btn-quiet">归零</button>
+        </div>
+        <p class="hint">正数 = 动作延后（媒体先出声），负数 = 动作提前</p>
+      </div>
+
       <button id="btn-realign" class="btn btn-quiet btn-block realign-btn">
         重新对齐（拖动进度条后点一下）
       </button>
@@ -165,6 +178,25 @@
         <label for="folder-input" class="btn btn-quiet btn-block file-label">
           选择文件夹（自动挑出 CSV 与媒体）
         </label>
+      </details>
+    </section>
+
+    <!-- ========== 诊断（默认折叠） ========== -->
+    <section class="card" id="sec-diag">
+      <details class="collapse" id="diag-panel">
+        <summary class="summary"><h2>同步诊断</h2></summary>
+        <dl class="diag-grid">
+          <div><dt>媒体时间</dt><dd class="mono" id="diag-media">00:00.0</dd></div>
+          <div><dt>有效同步时间</dt><dd class="mono" id="diag-effective">00:00.0</dd></div>
+          <div><dt>CSV 游标</dt><dd class="mono" id="diag-cursor">0 / 0</dd></div>
+          <div><dt>已执行</dt><dd class="mono" id="diag-executed">0</dd></div>
+          <div><dt>待执行</dt><dd class="mono" id="diag-pending">0</dd></div>
+          <div><dt>偏移</dt><dd class="mono" id="diag-offset">0 ms</dd></div>
+          <div><dt>队列长度</dt><dd class="mono" id="diag-queue">0</dd></div>
+          <div><dt>已发送 / 失败 / 丢弃</dt><dd class="mono"><span id="diag-sent">0</span> / <span id="diag-failed">0</span> / <span id="diag-dropped">0</span></dd></div>
+          <div class="span2"><dt>模块状态</dt><dd class="mono" id="diag-state">empty / empty / idle</dd></div>
+          <div class="span2"><dt>最近错误</dt><dd class="mono" id="diag-lasterr">—</dd></div>
+        </dl>
       </details>
     </section>
 
@@ -225,10 +257,10 @@
     </section>
   </main>
 
-  <footer class="build">web build v16 · 协议 v2.0</footer>
+  <footer class="build">web build v17 · 协议 v2.0</footer>
 
   <div id="toast" class="toast" hidden></div>
 
-  <script type="module" src="./assets/js/app.js?v=16"></script>
+  <script type="module" src="./assets/js/app.js?v=17"></script>
 </body>
 </html>

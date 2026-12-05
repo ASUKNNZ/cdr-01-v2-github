@@ -701,3 +701,31 @@ input[type='range']:disabled::-webkit-slider-thumb { background: rgb(235 235 245
 
 /* 顶部把设备名限制住，避免长名字顶开 */
 #device-name { max-width: 42vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* ---------------- 同步偏移 / 诊断 ---------------- */
+.offset-row { display: flex; align-items: center; gap: 8px; }
+.offset-row input[type='range'] { flex: 1 1 auto; min-width: 0; }
+.offset-input {
+  flex: 0 0 84px;
+  width: 84px;
+  text-align: center;
+  padding: 0 6px;
+  min-height: 44px;
+}
+.offset-value { color: var(--fill); margin-left: 6px; font-size: 12px; }
+
+.diag-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 12px;
+  margin: 0;
+  padding: 4px 12px 12px;
+}
+.diag-grid dt { font-size: 11px; color: var(--fg-faint); margin-bottom: 2px; }
+.diag-grid dd { margin: 0; font-size: 13px; }
+.diag-grid .span2 { grid-column: span 2; }
+
+@media (min-width: 720px) {
+  .diag-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .diag-grid .span2 { grid-column: span 3; }
+}
