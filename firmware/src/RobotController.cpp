@@ -195,6 +195,22 @@ void RobotController::processCommand(const String& command, int forceSide) {
 
   printBoth("Received Command: " + trimmed);
 
+  // ---- 扩展命令：REPEAT_RANDOM 档位切换（网页/串口用）----
+  // 原版只能靠按键在弱档/强档之间切换（BUTTON_PIN），网页没有入口，
+  // 因此在此拦截两个新命令。DeltaCommandParser 保持原样未改，
+  // 已有命令语义不受影响；未知命令仍走下面的 INVALID_COMMAND 分支。
+  if (body.equalsIgnoreCase("REPEAT_RANDOM_STRONG") ||
+      body.equalsIgnoreCase("REPEAT_RANDOM_WEAK")) {
+    const bool strong = body.equalsIgnoreCase("REPEAT_RANDOM_STRONG");
+    if (side == SIDE_LEFT || side == SIDE_BOTH) {
+      if (strong) { left.startRandomStrong(); } else { left.startRandomWeak(); }
+    }
+    if (side == SIDE_RIGHT || side == SIDE_BOTH) {
+      if (strong) { right.startRandomStrong(); } else { right.startRandomWeak(); }
+    }
+    return;
+  }
+
   if (!parsedOk) {
     String message = "Invalid ";
     message += commandTypeName(parsed.type);

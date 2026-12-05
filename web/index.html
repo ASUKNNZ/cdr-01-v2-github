@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#0b0d10" />
+  <meta name="color-scheme" content="dark" />
+  <title>CDR-01 v2 控制台</title>
+  <link rel="manifest" href="./manifest.json" />
+  <link rel="apple-touch-icon" href="./assets/icons/icon-192.png" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <link rel="stylesheet" href="./assets/css/style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="logo" aria-hidden="true">◆</span>
+      <h1>CDR-01 v2</h1>
+    </div>
+    <span class="pill pill-idle" id="conn-pill">未连接</span>
+  </header>
+
+  <main>
+    <!-- ============ 连接 ============ -->
+    <section class="card">
+      <div class="card-head">
+        <h2>蓝牙连接</h2>
+        <span class="muted" id="device-name">—</span>
+      </div>
+
+      <button id="btn-connect" class="btn btn-primary btn-block">连接 CDR01v2</button>
+      <button id="btn-disconnect" class="btn btn-ghost btn-block" hidden>断开连接</button>
+
+      <p class="hint" id="conn-hint">
+        需要 Android Chrome，且页面通过 HTTPS 打开。点击后选择名为 <code>CDR01v2</code> 的设备。
+      </p>
+    </section>
+
+    <!-- ============ 状态 ============ -->
+    <section class="card">
+      <div class="card-head">
+        <h2>状态</h2>
+        <span class="muted" id="evt-count">0 条事件</span>
+      </div>
+
+      <dl class="status-grid">
+        <div><dt>链路</dt><dd id="st-link"><span class="dot dot-off"></span>未连接</dd></div>
+        <div><dt>心跳</dt><dd id="st-hb"><span class="dot dot-off"></span>—</dd></div>
+        <div><dt>设备</dt><dd id="st-device">—</dd></div>
+        <div><dt>最后事件</dt><dd id="st-last" class="mono">—</dd></div>
+      </dl>
+    </section>
+
+    <!-- ============ 自检 / 调试 ============ -->
+    <section class="card">
+      <div class="card-head">
+        <h2>自检</h2>
+        <div class="segmented" id="side-select" role="group" aria-label="目标侧">
+          <button class="seg is-active" data-side="0">双侧</button>
+          <button class="seg" data-side="1">左</button>
+          <button class="seg" data-side="2">右</button>
+        </div>
+      </div>
+
+      <div class="btn-row">
+        <button class="btn btn-quiet" data-cmd="VERSION">版本</button>
+        <button class="btn btn-quiet" data-cmd="BATTERY">电量</button>
+        <button class="btn btn-quiet" data-cmd="POINT 0 0 0 300">回中</button>
+        <button class="btn btn-quiet" data-cmd="JOINT 90 90 90 200">中位</button>
+      </div>
+
+      <div class="input-row">
+        <input id="raw-input" class="input mono" type="text" inputmode="text"
+               placeholder="原始命令，如 LINE 0 0 0 300" autocomplete="off" />
+        <button id="btn-send-raw" class="btn btn-quiet">发送</button>
+      </div>
+    </section>
+
+    <!-- ============ 日志 ============ -->
+    <section class="card">
+      <div class="card-head">
+        <h2>事件日志</h2>
+        <button id="btn-clear-log" class="link-btn">清空</button>
+      </div>
+      <ol id="log" class="log" aria-live="polite"></ol>
+    </section>
+
+    <!-- ============ 后续阶段占位 ============ -->
+    <section class="card card-soon">
+      <h2>虚拟摇杆 / 预设动作</h2>
+      <p class="muted">P4、P5 阶段实现。</p>
+    </section>
+  </main>
+
+  <div id="toast" class="toast" hidden></div>
+
+  <script type="module" src="./assets/js/app.js"></script>
+</body>
+</html>
