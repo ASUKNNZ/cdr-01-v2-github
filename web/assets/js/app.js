@@ -8,11 +8,11 @@
 //   3. 视频同步（视频时间轴作主时钟，暂停/停止/拖动联动）
 //   4. 左右独立控制（侧选择 + CSV 左/右列）
 
-import { CdrBle, SIDE_BOTH, SIDE_LEFT, SIDE_RIGHT, DEVICE_NAME } from './ble.js?v=14';
-import { parseCsv, summarize } from './csvloader.js?v=14';
-import { CsvPlayer, formatTime } from './player.js?v=14';
-import { PresetStore, exportPresetsCsv, importPresetsCsv } from './presets.js?v=14';
-import { analyzeScript } from './health.js?v=14';
+import { CdrBle, SIDE_BOTH, SIDE_LEFT, SIDE_RIGHT, DEVICE_NAME } from './ble.js?v=15';
+import { parseCsv, summarize } from './csvloader.js?v=15';
+import { CsvPlayer, formatTime } from './player.js?v=15';
+import { PresetStore, exportPresetsCsv, importPresetsCsv } from './presets.js?v=15';
+import { analyzeScript } from './health.js?v=15';
 
 const $ = (id) => document.getElementById(id);
 
@@ -147,42 +147,78 @@ function appendLog(kind, text) {
 }
 
 // ---------------------------------------------------------------- 状态渲染
-function renderDisconnected() {
-  setPill('未连接', 'pill-idle');
-  setLink('未连接', 'dot-off');
-  setHeartbeat('—', 'dot-off');
-  el.stDevice.textContent = '—';
-  el.btnConnect.hidden = false;
-  el.btnConnect.disabled = false;
-  el.btnConnect.textContent = '连接 CDR01v2';
-  el.btnDisconnect.hidden = true;
-  el.hint.hidden = false;
+const HINT_HTML = el.hint.innerHTML;
+
+/**
+ * 唯一的渲染入口。
+ * 只读 ble.state / ble.lastError / ble.deviceName —— 不允许任何区域自己判断。
+ * @param {{state?:string,error?:string,deviceName?:string}} info
+ */
+function applyBleState(info = {}) {
+  const state = info.state || ble.state;
+  const name = info.deviceName || ble.deviceName || DEVICE_NAME;
+  const err = info.error || ble.lastError || '';
+
+  // 按钮可见性：只有未连接/失败时才显示"连接"
+  const showConnect = state === 'disconnected' || state === 'error';
+  el.btnConnect.hidden = !showConnect;
+  el.btnConnect.disabled = !showConnect;
+  el.btnConnect.textContent = state === 'error' ? '重试连接' : '连接 CDR01v2';
+
+  // 断开按钮：连接中/已连接/断开中可见，但只有真正连上才可点
+  el.btnDisconnect.hidden = !(state === 'connected' || state === 'connecting' || state === 'disconnecting');
+  el.btnDisconnect.disabled = state !== 'connected';
+
+  const clearDevice = () => {
+    el.deviceName.textContent = '—';
+    el.stDevice.textContent = '—';
+  };
+
+  switch (state) {
+    case 'connecting':
+      setPill('连接中…', 'pill-pending');
+      setLink('连接中', 'dot-warn');
+      setHeartbeat('—', 'dot-off');
+      clearDevice();
+      el.hint.hidden = true;
+      break;
+
+    case 'connected':
+      setPill('已连接', 'pill-on');
+      setLink('已连接', 'dot-on');
+      setHeartbeat('订阅中…', 'dot-warn');
+      el.deviceName.textContent = name;
+      el.stDevice.textContent = name;
+      el.hint.hidden = true;
+      break;
+
+    case 'disconnecting':
+      setPill('断开中…', 'pill-pending');
+      setLink('断开中', 'dot-warn');
+      setHeartbeat('—', 'dot-off');
+      break;
+
+    case 'error':
+      setPill('连接失败', 'pill-error');
+      setLink('连接失败', 'dot-bad');
+      setHeartbeat('—', 'dot-off');
+      clearDevice();
+      el.hint.hidden = false;
+      el.hint.textContent = err ? `连接失败：${err}` : '连接失败，请重试。';
+      break;
+
+    default: // disconnected
+      setPill('未连接', 'pill-idle');
+      setLink('未连接', 'dot-off');
+      setHeartbeat('—', 'dot-off');
+      clearDevice();
+      el.hint.hidden = false;
+      el.hint.innerHTML = HINT_HTML;
+      break;
+  }
 }
 
-function renderConnecting() {
-  setPill('连接中…', 'pill-pending');
-  setLink('连接中', 'dot-warn');
-  el.btnConnect.disabled = true;
-  el.btnConnect.textContent = '连接中…';
-}
-
-function renderConnected(name) {
-  setPill('已连接', 'pill-on');
-  setLink('已连接', 'dot-on');
-  setHeartbeat('订阅中…', 'dot-warn');
-  el.deviceName.textContent = name || DEVICE_NAME;
-  el.stDevice.textContent = name || DEVICE_NAME;
-  el.btnConnect.hidden = true;
-  el.btnDisconnect.hidden = false;
-  el.hint.hidden = true;
-}
-
-// ---------------------------------------------------------------- BLE 事件
-ble.on('state', (state) => {
-  if (state === 'connecting') renderConnecting();
-  if (state === 'connected') renderConnected(ble.deviceName);
-  if (state === 'disconnected') renderDisconnected();
-});
+ble.on('state', (info) => applyBleState(info));
 
 ble.on('device', (name) => {
   el.deviceName.textContent = name;
@@ -252,9 +288,9 @@ ble.on('ready', () => {
 el.btnConnect.addEventListener('click', async () => {
   try {
     await ble.connect();
-    if (ble.connected) renderConnected(ble.deviceName);
   } catch (err) {
-    renderDisconnected();
+    // 状态已由 ble 的 state 事件统一更新，这里只负责提示
+
     if (err && (err.name === 'NotFoundError' || err.name === 'AbortError')) return;
     const msg = err && err.message ? err.message : String(err);
     appendLog('err', `连接失败：${msg}`);
@@ -791,9 +827,9 @@ function boot() {
     return;
   }
 
-  renderDisconnected();
+  applyBleState();
   renderPresets();
-  appendLog('tx', 'web build v14 · 就绪，点击"连接 CDR01v2"');
+  appendLog('tx', 'web build v15 · 就绪，点击"连接 CDR01v2"');
   registerServiceWorker();
 }
 

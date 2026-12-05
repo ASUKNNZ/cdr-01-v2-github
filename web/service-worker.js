@@ -6,20 +6,20 @@
 // 策略：网络优先，缓存兜底。在线时永远拿最新文件，改代码刷新即生效；
 // 离线时回落到缓存。改前端文件后仍建议把 CACHE_VERSION 加一。
 
-const CACHE_VERSION = 'cdr01v2-v14';
+const CACHE_VERSION = 'cdr01v2-v15';
 
 const PRECACHE = [
   './',
   './index.html',
   './manifest.json',
-  './assets/css/style.css?v=14',
-  './assets/js/app.js?v=14',
-  './assets/js/ble.js?v=14',
-  './assets/js/protocol.js?v=14',
-  './assets/js/csvloader.js?v=14',
-  './assets/js/player.js?v=14',
-  './assets/js/presets.js?v=14',
-  './assets/js/health.js?v=14',
+  './assets/css/style.css?v=15',
+  './assets/js/app.js?v=15',
+  './assets/js/ble.js?v=15',
+  './assets/js/protocol.js?v=15',
+  './assets/js/csvloader.js?v=15',
+  './assets/js/player.js?v=15',
+  './assets/js/presets.js?v=15',
+  './assets/js/health.js?v=15',
   './assets/icons/icon-192.png',
   './assets/icons/icon-512.png',
   './assets/icons/icon-maskable-512.png',

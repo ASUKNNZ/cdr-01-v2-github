@@ -49,6 +49,10 @@
 
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
 
+/* 关键：作者样式里的 display:block 会覆盖 UA 的 [hidden]{display:none}，
+   导致 .btn-block 这类元素"藏不住"。全局显式兜底。 */
+[hidden] { display: none !important; }
+
 /* flex/grid 子项默认 min-width:auto，内容一宽就把容器撑出去 —— 统一允许收缩 */
 .input-row > *, .btn-row > *, .seek-row > *, .slider-row > *,
 .status-grid > div, .preset-grid > *, .play-row > * { min-width: 0; }
@@ -148,6 +152,7 @@ body {
 .pill-idle    { color: var(--fg-dim); }
 .pill-pending { background: rgb(255 176 32 / 0.2); color: #ffcf7a; box-shadow: inset 0 0 0 0.5px rgb(255 176 32 / 0.35); }
 .pill-on      { background: rgb(48 209 88 / 0.22); color: #7be8a3; box-shadow: inset 0 0 0 0.5px rgb(48 209 88 / 0.4); }
+.pill-error   { background: rgb(255 66 69 / 0.2); color: #ffb4b6; box-shadow: inset 0 0 0 0.5px rgb(255 66 69 / 0.42); }
 
 /* ---------------- 卡片（玻璃） ---------------- */
 main {

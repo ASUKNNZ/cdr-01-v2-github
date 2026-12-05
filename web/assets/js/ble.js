@@ -19,7 +19,7 @@
 import {
   encodeCmd, decodeStream, chunkForMtu, parseEvent,
   SIDE_BOTH, SIDE_LEFT, SIDE_RIGHT,
-} from './protocol.js?v=14';
+} from './protocol.js?v=15';
 
 export const UUID = {
   service: 'b4a00001-3f21-4c8e-9d5a-6b7e0f1a2c3d',
@@ -57,7 +57,10 @@ export class CdrBle {
     this.server = null;
     this.cmdChar = null;
     this.evtChar = null;
-    this.state = 'disconnected'; // disconnected | connecting | connected
+    // 单一状态源：disconnected | connecting | connected | disconnecting | error
+    this.state = 'disconnected';
+    this.lastError = '';
+    this._manualDisconnect = false;
     this.ready = false; // 服务发现 + EVT 订阅是否完成
     this.deviceName = '';
     this.lastEventAt = 0;
@@ -95,10 +98,17 @@ export class CdrBle {
     }
   }
 
-  _setState(state) {
-    if (this.state === state) return;
+  /**
+   * 唯一的状态写入口。所有 UI 都必须监听 'state' 事件，不许自己判断。
+   * @param {'disconnected'|'connecting'|'connected'|'disconnecting'|'error'} state
+   * @param {{error?:string}} detail
+   */
+  _setState(state, detail = {}) {
+    const changed = this.state !== state || (detail.error || '') !== this.lastError;
     this.state = state;
-    this._emit('state', state);
+    this.lastError = detail.error || '';
+    if (!changed) return;
+    this._emit('state', { state, error: this.lastError, deviceName: this.deviceName });
   }
 
   _log(msg) {
@@ -124,6 +134,9 @@ export class CdrBle {
       throw new Error('当前浏览器不支持 Web Bluetooth（需要 Android Chrome + HTTPS）');
     }
 
+    if (this.state === 'connecting' || this.state === 'connected') return this.deviceName;
+
+    this._manualDisconnect = false;
     this._setState('connecting');
     this._log('打开设备选择器…');
 
@@ -135,6 +148,7 @@ export class CdrBle {
         optionalServices: [UUID.service],
       });
     } catch (err) {
+      // 用户在系统弹窗里取消：回到未连接，不算错误
       this._setState('disconnected');
       throw err;
     }
@@ -149,15 +163,16 @@ export class CdrBle {
     let server;
     try {
       server = await withTimeout(device.gatt.connect(), 15000, 'GATT 连接');
+      if (!device.gatt.connected) throw new Error('GATT 未建立');
     } catch (err) {
       await this._teardown();
-      this._setState('disconnected');
+      this._setState('error', { error: err.message || String(err) });
       throw err;
     }
 
     this.server = server;
 
-    // ★ 关键：GATT 连上就宣布已连接，不等服务发现
+    // ★ 只有 gatt.connect() 成功返回且 gatt.connected 为真才算已连接
     this._setState('connected');
     this._emit('device', this.deviceName);
     this._startHeartbeatWatch();
@@ -205,10 +220,34 @@ export class CdrBle {
     }
   }
 
-  /** 主动断开。固件在 onDisconnect 里会重新广播，可再次连接。 */
+  /** 主动断开：先进入 disconnecting，等 GATT 真的断开后再置 disconnected。 */
   async disconnect() {
+    if (this.state === 'disconnected' || this.state === 'disconnecting') return;
+    this._manualDisconnect = true;
+    this._setState('disconnecting');
+    this._log('正在断开…');
+
     await this._teardown();
+
+    // 等 gattserverdisconnected 回调或超时，确保 gatt.connected 已经为 false
+    const deadline = Date.now() + 2000;
+    while (Date.now() < deadline) {
+      const stillConnected = this.device && this.device.gatt && this.device.gatt.connected;
+      if (!stillConnected) break;
+      await sleep(50);
+    }
+
+    this._stopHeartbeatWatch();
+    this.ready = false;
     this._setState('disconnected');
+    this._log('已断开');
+
+    // 若浏览器没有触发 gattserverdisconnected（例如已经断开），这里补发一次，
+    // 保证"用户主动断开"也一定产生 disconnected 事件。
+    if (this._manualDisconnect) {
+      this._manualDisconnect = false;
+      this._emit('disconnected', { unexpected: false });
+    }
   }
 
   async _teardown() {
@@ -236,15 +275,17 @@ export class CdrBle {
   }
 
   _onDisconnected() {
-    const wasConnected = this.state === 'connected';
+    const wasConnected = this.state === 'connected' || this.state === 'connecting';
+    const manual = this._manualDisconnect;
     this._stopHeartbeatWatch();
     this.cmdChar = null;
     this.evtChar = null;
     this.server = null;
     this._carry = new Uint8Array(0);
     this.ready = false;
+    this._manualDisconnect = false;
     this._setState('disconnected');
-    this._emit('disconnected', { unexpected: wasConnected });
+    this._emit('disconnected', { unexpected: wasConnected && !manual });
   }
 
   // ---------------------------------------------------------------- 收
