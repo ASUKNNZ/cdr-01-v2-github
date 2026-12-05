@@ -9,7 +9,7 @@
   <link rel="manifest" href="./manifest.json" />
   <link rel="apple-touch-icon" href="./assets/icons/icon-192.png" />
   <meta name="mobile-web-app-capable" content="yes" />
-  <link rel="stylesheet" href="./assets/css/style.css?v=7" />
+  <link rel="stylesheet" href="./assets/css/style.css?v=8" />
 </head>
 <body>
   <header class="topbar">
@@ -129,6 +129,11 @@
         重新对齐（拖动进度条后点一下）
       </button>
 
+      <div id="health" class="health" hidden>
+        <div class="health-summary mono" id="health-summary"></div>
+        <ul class="health-list" id="health-list"></ul>
+      </div>
+
       <p class="hint" id="play-hint">
         脚本格式：<code>时间ms,左命令,右命令</code>，空单元格表示该侧不动作。支持视频或纯音频作主时钟。
       </p>
@@ -179,10 +184,10 @@
     </section>
   </main>
 
-  <footer class="build">web build v7 · 协议 v2.0</footer>
+  <footer class="build">web build v8 · 协议 v2.0</footer>
 
   <div id="toast" class="toast" hidden></div>
 
-  <script type="module" src="./assets/js/app.js?v=7"></script>
+  <script type="module" src="./assets/js/app.js?v=8"></script>
 </body>
 </html>

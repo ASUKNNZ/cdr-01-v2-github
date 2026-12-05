@@ -8,10 +8,11 @@
 //   3. 视频同步（视频时间轴作主时钟，暂停/停止/拖动联动）
 //   4. 左右独立控制（侧选择 + CSV 左/右列）
 
-import { CdrBle, SIDE_BOTH, SIDE_LEFT, SIDE_RIGHT, DEVICE_NAME } from './ble.js?v=7';
-import { parseCsv, summarize } from './csvloader.js?v=7';
-import { CsvPlayer, formatTime } from './player.js?v=7';
-import { PresetStore, exportPresetsCsv, importPresetsCsv } from './presets.js?v=7';
+import { CdrBle, SIDE_BOTH, SIDE_LEFT, SIDE_RIGHT, DEVICE_NAME } from './ble.js?v=8';
+import { parseCsv, summarize } from './csvloader.js?v=8';
+import { CsvPlayer, formatTime } from './player.js?v=8';
+import { PresetStore, exportPresetsCsv, importPresetsCsv } from './presets.js?v=8';
+import { analyzeScript } from './health.js?v=8';
 
 const $ = (id) => document.getElementById(id);
 
@@ -35,6 +36,9 @@ const el = {
   fileInput: $('file-input'),
   video: $('video'),
   audio: $('audio'),
+  health: $('health'),
+  healthSummary: $('health-summary'),
+  healthList: $('health-list'),
   clipInfo: $('clip-info'),
   btnPlay: $('btn-play'),
   btnPause: $('btn-pause'),
@@ -367,6 +371,43 @@ function baseName(name) {
   return String(name).replace(/\.[^.]+$/, '').toLowerCase();
 }
 
+/**
+ * 脚本体检：载入后静态扫描一遍，列出会出问题的行。
+ * 不做自动生成，只做校对（路线 A）。
+ */
+function renderHealth(rows) {
+  const { summary, issues } = analyzeScript(rows);
+  el.health.hidden = false;
+
+  const fastest = summary.fastest
+    ? ` · 最快往复 ${summary.fastest.period}ms（第 ${summary.fastest.row} 行）`
+    : '';
+  el.healthSummary.textContent =
+    `${summary.events} 条 · ${formatTime(summary.durationMs)} · 左 ${summary.left} / 右 ${summary.right}${fastest}`;
+
+  el.healthList.innerHTML = '';
+  // 错误与警告优先展示，最多 30 条，避免长脚本刷屏
+  const show = issues.filter((i) => i.level !== 'info').slice(0, 30);
+  const infos = issues.filter((i) => i.level === 'info').slice(0, 5);
+
+  for (const item of [...show, ...infos]) {
+    const li = document.createElement('li');
+    li.className = `health-item ${item.level}`;
+    const icon = item.level === 'error' ? '✕' : item.level === 'warn' ? '!' : 'i';
+    const where = item.row ? `第 ${item.row} 行` : '';
+    const side = item.side && item.side !== '-' ? `${item.side}侧` : '';
+    li.textContent = `[${icon}] ${where}${where && side ? ' ' : ''}${side} ${item.message}`;
+    el.healthList.append(li);
+  }
+
+  const errors = issues.filter((i) => i.level === 'error').length;
+  const warns = issues.filter((i) => i.level === 'warn').length;
+  appendLog(
+    errors ? 'err' : warns ? 'tx' : 'ok',
+    `脚本体检：${errors} 个错误、${warns} 个警告`
+  );
+}
+
 async function loadCsv(file) {
   try {
     const text = await file.text();
@@ -384,6 +425,7 @@ async function loadCsv(file) {
     if (skipped > 5) appendLog('err', `CSV 共跳过 ${skipped} 行`);
     renderClipInfo();
     renderProgress();
+    renderHealth(rows);
     enablePlayback(rows.length > 0);
   } catch (err) {
     appendLog('err', `读取 CSV 失败：${err.message}`);
@@ -419,8 +461,7 @@ function loadMedia(file) {
   enablePlayback(true);
 }
 
-function renderClipInfo() {
-  const parts = [];
+function renderClipInfo() {  const parts = [];
   if (clip.name) parts.push(`CSV: ${clip.name}`);
   if (MEDIA.fileName) parts.push(`${MEDIA.kind === 'audio' ? '音频' : '视频'}: ${MEDIA.fileName}`);
   el.clipInfo.textContent = parts.length ? parts.join(' · ') : '未载入';
@@ -722,7 +763,7 @@ function boot() {
 
   renderDisconnected();
   renderPresets();
-  appendLog('tx', 'web build v7 · 就绪，点击"连接 CDR01v2"');
+  appendLog('tx', 'web build v8 · 就绪，点击"连接 CDR01v2"');
   registerServiceWorker();
 }
 
