@@ -4,7 +4,7 @@
 // 脚本体检单测：node web/tests/health.test.js
 
 import assert from 'node:assert/strict';
-import { analyzeScript, checkCommandWorkspace } from '../assets/js/health.js';
+import { analyzeScript, checkCommandWorkspace, repeatPeriod } from '../assets/js/health.js';
 
 let passed = 0;
 let failed = 0;
@@ -62,7 +62,46 @@ test('REPEAT_TRIANGLE 三个顶点都检查', () => {
   assert.equal(p.length, 1);
 });
 
-console.log('\n[2] 整体体检');
+console.log('\n[2] 周期参数位置');
+
+test('REPEAT_LINE 7 参数：周期是第 7 个', () => {
+  assert.equal(repeatPeriod('REPEAT_LINE 0 0 -70 0 0 50 900'), 900);
+});
+
+test('REPEAT_LINE 9 参数：周期仍是第 7 个，不是最后的等待时间', () => {
+  // 回归用例：以前取最后一个数字，会把 w2 当周期
+  assert.equal(repeatPeriod('REPEAT_LINE 0 0 -50 0 0 50 300 0 500'), 300);
+});
+
+test('REPEAT_POINT 9 参数：周期 700 而不是 w2=8000', () => {
+  assert.equal(repeatPeriod('REPEAT_POINT 0 0 -50 0 0 50 700 0 8000'), 700);
+});
+
+test('REPEAT_TRIANGLE 13 参数：周期是第 10 个', () => {
+  assert.equal(repeatPeriod('REPEAT_TRIANGLE 0 0 90 0 100 -50 0 -100 -50 400 0 200 0'), 400);
+});
+
+test('REPEAT_CIRCLE 周期在第 5 个', () => {
+  assert.equal(repeatPeriod('REPEAT_CIRCLE 0 0 -25 75 2000'), 2000);
+});
+
+test('REPEAT_ROSE 周期在第 6 个', () => {
+  assert.equal(repeatPeriod('REPEAT_ROSE 0 0 -25 50 4 6000'), 6000);
+});
+
+test('非往复命令返回 null', () => {
+  assert.equal(repeatPeriod('POINT 0 0 0 300'), null);
+  assert.equal(repeatPeriod('STOP'), null);
+});
+
+test('带等待时间的快速往复也能被正确标出', () => {
+  const rows = [{ t: 0, left: 'REPEAT_POINT 0 0 -50 0 0 50 100 0 5000', right: '' }];
+  const r = analyzeScript(rows);
+  assert.ok(r.issues.some((i) => i.message.includes('100ms')));
+  assert.equal(r.summary.fastest.period, 100);
+});
+
+console.log('\n[3] 整体体检');
 
 test('空脚本报 error', () => {
   const r = analyzeScript([]);

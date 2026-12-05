@@ -18,11 +18,6 @@ const WORKSPACE_HEIGHT_PCT = 100; // 15mm / 15mm × 100
 const MIN_REPEAT_MS = 250; // 低于此周期的 REPEAT_* 视为过快
 const MIN_GAP_MS = 100; // 相邻事件小于此间隔会互相抢占
 
-const REPEAT_TYPES = new Set([
-  'REPEAT_POINT', 'REPEAT_LINE', 'REPEAT_TRIANGLE',
-  'REPEAT_CIRCLE', 'REPEAT_CIRCLE3D', 'REPEAT_LISSAJOUS', 'REPEAT_ROSE',
-]);
-
 /** 取命令名（首 token 大写） */
 function cmdName(text) {
   return (text || '').trim().split(/\s+/)[0] || '';
@@ -110,14 +105,34 @@ export function checkCommandWorkspace(text) {
   return problems;
 }
 
-/** 取 REPEAT_* 的周期（ms），非往复命令返回 null */
-function repeatPeriod(text) {
+/**
+ * 取 REPEAT_* 的周期（ms），非往复命令返回 null。
+ *
+ * 注意：时间参数**不一定在最后**。
+ *   REPEAT_POINT / REPEAT_LINE : x1 y1 z1 x2 y2 z2 move_ms [w1 w2]    → index 6
+ *   REPEAT_TRIANGLE            : x1..z3 move_ms [w1 w2 w3]            → index 9
+ *   REPEAT_CIRCLE              : cx cy cz r move_ms                   → index 4
+ *   REPEAT_CIRCLE3D            : cx cy cz nx ny nz r move_ms          → index 7
+ *   REPEAT_LISSAJOUS           : 11 个参数后 move_ms                  → index 11
+ *   REPEAT_ROSE                : cx cy cz r petals move_ms            → index 5
+ */
+const PERIOD_INDEX = {
+  REPEAT_POINT: 6,
+  REPEAT_LINE: 6,
+  REPEAT_TRIANGLE: 9,
+  REPEAT_CIRCLE: 4,
+  REPEAT_CIRCLE3D: 7,
+  REPEAT_LISSAJOUS: 11,
+  REPEAT_ROSE: 5,
+};
+
+export function repeatPeriod(text) {
   const name = cmdName(text);
-  if (!REPEAT_TYPES.has(name)) return null;
+  const index = PERIOD_INDEX[name];
+  if (index === undefined) return null;
   const v = numbers(text);
-  if (!v.length) return null;
-  // 时间参数永远是最后一个数字
-  return v[v.length - 1];
+  if (v.length <= index) return null;
+  return v[index];
 }
 
 /**

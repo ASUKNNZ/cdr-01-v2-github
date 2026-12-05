@@ -283,6 +283,8 @@ input[type='range']:disabled::-webkit-slider-thumb { background: #3a4453; }
   background: #000;
   display: block;
 }
+/* 类选择器的 display:block 会盖掉 UA 的 [hidden]{display:none}，必须显式覆盖 */
+.video[hidden] { display: none; }
 
 .play-row {
   display: grid;

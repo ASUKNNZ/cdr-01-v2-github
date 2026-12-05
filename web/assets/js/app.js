@@ -8,11 +8,11 @@
 //   3. 视频同步（视频时间轴作主时钟，暂停/停止/拖动联动）
 //   4. 左右独立控制（侧选择 + CSV 左/右列）
 
-import { CdrBle, SIDE_BOTH, SIDE_LEFT, SIDE_RIGHT, DEVICE_NAME } from './ble.js?v=8';
-import { parseCsv, summarize } from './csvloader.js?v=8';
-import { CsvPlayer, formatTime } from './player.js?v=8';
-import { PresetStore, exportPresetsCsv, importPresetsCsv } from './presets.js?v=8';
-import { analyzeScript } from './health.js?v=8';
+import { CdrBle, SIDE_BOTH, SIDE_LEFT, SIDE_RIGHT, DEVICE_NAME } from './ble.js?v=9';
+import { parseCsv, summarize } from './csvloader.js?v=9';
+import { CsvPlayer, formatTime } from './player.js?v=9';
+import { PresetStore, exportPresetsCsv, importPresetsCsv } from './presets.js?v=9';
+import { analyzeScript } from './health.js?v=9';
 
 const $ = (id) => document.getElementById(id);
 
@@ -82,7 +82,9 @@ const SIDE_LABEL = { [SIDE_BOTH]: '双侧', [SIDE_LEFT]: '左', [SIDE_RIGHT]: '�
 
 const player = new CsvPlayer({
   onCommand: (side, text) => {
-    // 脚本播放永远按列分侧，不受"手动目标侧"影响
+    // 脚本播放永远按列分侧，不受"手动目标侧"影响。
+    // 未连接时静默跳过：否则每条事件都会抛错，把日志刷屏。
+    if (!ble.connected) return;
     ble.send(text, side).catch((err) => appendLog('err', `脚本下发失败：${err.message}`));
   },
   onProgress: () => renderProgress(),
@@ -415,6 +417,7 @@ async function loadCsv(file) {
     if (!rows.length) {
       toast('CSV 里没有有效事件', true);
       appendLog('err', `${file.name}：没有解析到有效行`);
+      el.health.hidden = true; // 别把上一份脚本的体检结果留在页面上
       return;
     }
     clip.rows = rows;
@@ -527,22 +530,47 @@ function stopPlayback(sendStopCommand) {
 }
 
 // 进度条拖动
+// 两个坑：
+//  1) input 事件在拖动过程中会连续触发，每次都 seek 会反复补发命令 → 只在松手(change)时执行
+//  2) loop() 每帧回写 seek.value，会把正在拖的滑块拽回去 → 拖动期间用 seeking 挡住
+let seeking = false;
+
+el.seek.addEventListener('pointerdown', () => {
+  seeking = true;
+});
+
 el.seek.addEventListener('input', () => {
+  seeking = true;
+  const total = totalMs();
+  if (total > 0) {
+    el.timeNow.textContent = formatTime((Number(el.seek.value) / 1000) * total);
+  }
+});
+
+el.seek.addEventListener('change', () => {
+  applySeek();
+  seeking = false;
+});
+
+function applySeek() {
   const total = totalMs();
   if (total <= 0) return;
   const target = (Number(el.seek.value) / 1000) * total;
+  const before = currentOffsetMs();
+
   clockBase = target;
   clockStart = performance.now();
-  player.seek(target, currentOffsetMs());
+  player.seek(target, before);
+
   if (hasMedia()) {
     try {
       mediaEl().currentTime = target / 1000;
     } catch (_) {
-      /* 视频未就绪时忽略 */
+      /* 媒体还没 ready，忽略 */
     }
   }
   el.timeNow.textContent = formatTime(target);
-});
+}
 
 /** 当前应显示的脚本时间（ms）。未播放时冻结在时钟基点，不再随 performance.now() 增长。 */
 function positionMs() {
@@ -577,7 +605,9 @@ function loop() {
 
   if (total > 0) {
     el.seek.disabled = false;
-    el.seek.value = String(Math.min(1000, Math.round((now / total) * 1000)));
+    if (!seeking) {
+      el.seek.value = String(Math.min(1000, Math.round((now / total) * 1000)));
+    }
   } else {
     // 没载入内容：进度条停在 0 且禁用，时间显示归零
     el.seek.disabled = true;
@@ -763,7 +793,7 @@ function boot() {
 
   renderDisconnected();
   renderPresets();
-  appendLog('tx', 'web build v8 · 就绪，点击"连接 CDR01v2"');
+  appendLog('tx', 'web build v9 · 就绪，点击"连接 CDR01v2"');
   registerServiceWorker();
 }
 
