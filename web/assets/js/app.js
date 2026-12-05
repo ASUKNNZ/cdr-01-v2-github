@@ -36,6 +36,10 @@ const el = {
   fileInput: $('file-input'),
   video: $('video'),
   audio: $('audio'),
+  mediaInput: $('media-input'),
+  csvInput: $('csv-input'),
+  mediaStatus: $('media-status'),
+  csvStatus: $('csv-status'),
   health: $('health'),
   healthSummary: $('health-summary'),
   healthList: $('health-list'),
@@ -358,6 +362,18 @@ el.vib.addEventListener('input', () => {
 });
 
 // ---------------------------------------------------------------- 文件载入
+el.mediaInput.addEventListener('change', () => {
+  const file = el.mediaInput.files && el.mediaInput.files[0];
+  if (file) loadMedia(file);
+  el.mediaInput.value = '';
+});
+
+el.csvInput.addEventListener('change', async () => {
+  const file = el.csvInput.files && el.csvInput.files[0];
+  if (file) await loadCsv(file);
+  el.csvInput.value = '';
+});
+
 el.fileInput.addEventListener('change', async () => {
   await handleFiles(Array.from(el.fileInput.files || []));
   el.fileInput.value = ''; // 允许再次选同一个文件
@@ -403,6 +419,12 @@ async function handleFiles(files) {
 
   if (pickedCsv) await loadCsv(pickedCsv);
   if (pickedVideo) loadMedia(pickedVideo);
+}
+
+/** 长文件名截断，避免撑破卡片标题行 */
+function truncateName(name, max = 16) {
+  const s = String(name || '');
+  return s.length > max ? `${s.slice(0, max - 1)}…` : s;
 }
 
 function baseName(name) {
@@ -462,6 +484,10 @@ async function loadCsv(file) {
     appendLog('ok', `载入脚本 ${file.name}：${summarize(rows)}`);
     for (const w of warnings.slice(0, 5)) appendLog('err', `CSV 警告：${w}`);
     if (skipped > 5) appendLog('err', `CSV 共跳过 ${skipped} 行`);
+    if (el.csvStatus) {
+      el.csvStatus.textContent = `${rows.length} 条 · ${truncateName(file.name, 14)}`;
+      el.csvStatus.title = file.name;
+    }
     renderClipInfo();
     renderProgress();
     renderHealth(rows);
@@ -495,6 +521,10 @@ function loadMedia(file) {
     el.video.load();
   }
 
+  if (el.mediaStatus) {
+    el.mediaStatus.textContent = `${isAudio ? '音频' : '视频'} · ${truncateName(file.name, 18)}`;
+    el.mediaStatus.title = file.name;
+  }
   appendLog('ok', `载入${isAudio ? '音频' : '视频'} ${file.name}`);
   renderClipInfo();
   enablePlayback(true);
