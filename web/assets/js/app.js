@@ -8,9 +8,9 @@
 //   3. 视频同步（视频时间轴作主时钟，暂停/停止/拖动联动）
 //   4. 左右独立控制（侧选择 + CSV 左/右列）
 
-import { CdrBle, SIDE_BOTH, SIDE_LEFT, SIDE_RIGHT, DEVICE_NAME } from './ble.js?v=4';
-import { parseCsv, summarize } from './csvloader.js?v=4';
-import { CsvPlayer, formatTime } from './player.js?v=4';
+import { CdrBle, SIDE_BOTH, SIDE_LEFT, SIDE_RIGHT, DEVICE_NAME } from './ble.js?v=5';
+import { parseCsv, summarize } from './csvloader.js?v=5';
+import { CsvPlayer, formatTime } from './player.js?v=5';
 
 const $ = (id) => document.getElementById(id);
 
@@ -55,7 +55,8 @@ let toastTimer = null;
 const media = { videoUrl: null, hasVideo: false, fileName: '' };
 const clip = { rows: [], name: '' };
 let clockStart = 0; // performance.now() 起点
-let clockBase = 0; // 起播时的脚本时间（ms）
+let clockBase = 0; // 起播（或上一次暂停/拖动）时的脚本时间 ms
+let playing = false; // 是否处于播放中（决定时间轴是否推进）
 
 const SIDE_LABEL = { [SIDE_BOTH]: '双侧', [SIDE_LEFT]: '左', [SIDE_RIGHT]: '右' };
 
@@ -377,7 +378,7 @@ function enablePlayback(on) {
 
 // ---------------------------------------------------------------- 播放控制
 el.btnPlay.addEventListener('click', async () => {
-  if (!clip.rows.length) return;
+  if (!clip.rows.length && !media.hasVideo) return;
   setMode('脚本播放');
 
   if (media.hasVideo) {
@@ -387,19 +388,23 @@ el.btnPlay.addEventListener('click', async () => {
       appendLog('err', `视频播放失败：${err.message}`);
     }
   }
-  // 起点：视频用 currentTime，无视频用当前 seek 位置
-  clockBase = media.hasVideo ? el.video.currentTime * 1000 : currentOffsetMs();
+
+  // 起点：视频用 currentTime，无视频用当前拖动位置
+  clockBase = positionMs();
   clockStart = performance.now();
+  playing = true;
   player.play(clockBase);
-  appendLog('tx', `开始播放脚本（${media.hasVideo ? '视频时钟' : '本地时钟'}）`);
+  appendLog('tx', `开始播放（${media.hasVideo ? '视频时钟' : '本地时钟'}，从 ${formatTime(clockBase)} 起）`);
 });
 
 el.btnPause.addEventListener('click', () => {
+  clockBase = positionMs(); // 冻结在当前位置
+  playing = false;
   player.pause();
   if (media.hasVideo) el.video.pause();
   sendStop();
   setMode('手动');
-  appendLog('tx', '暂停，已发送 STOP');
+  appendLog('tx', `暂停于 ${formatTime(clockBase)}，已发送 STOP`);
 });
 
 el.btnStop.addEventListener('click', () => {
@@ -408,6 +413,7 @@ el.btnStop.addEventListener('click', () => {
 });
 
 function stopPlayback(sendStopCommand) {
+  playing = false;
   player.stop();
   if (media.hasVideo) {
     el.video.pause();
@@ -420,12 +426,13 @@ function stopPlayback(sendStopCommand) {
     appendLog('tx', '停止播放，已发送 STOP');
   }
   el.seek.value = '0';
-  el.timeNow.textContent = '00:00.0';
+  el.timeNow.textContent = formatTime(0);
 }
 
 // 进度条拖动
 el.seek.addEventListener('input', () => {
   const total = totalMs();
+  if (total <= 0) return;
   const target = (Number(el.seek.value) / 1000) * total;
   clockBase = target;
   clockStart = performance.now();
@@ -440,26 +447,44 @@ el.seek.addEventListener('input', () => {
   el.timeNow.textContent = formatTime(target);
 });
 
-function totalMs() {
-  const csvTotal = player.duration;
-  const videoTotal = media.hasVideo && Number.isFinite(el.video.duration) ? el.video.duration * 1000 : 0;
-  return Math.max(csvTotal, videoTotal, 1);
+/** 当前应显示的脚本时间（ms）。未播放时冻结在时钟基点，不再随 performance.now() 增长。 */
+function positionMs() {
+  if (media.hasVideo) {
+    const t = el.video.currentTime;
+    return Number.isFinite(t) ? t * 1000 : 0;
+  }
+  if (playing) return clockBase + (performance.now() - clockStart);
+  return clockBase;
 }
 
+/** 与上面同义，供 seek 计算跨度使用 */
 function currentOffsetMs() {
-  if (media.hasVideo) return el.video.currentTime * 1000;
-  return clockBase + (performance.now() - clockStart);
+  return positionMs();
+}
+
+/** 时间轴总长：CSV 时长与视频时长取较大者；都没载入时为 0 */
+function totalMs() {
+  const csvTotal = clip.rows.length ? player.duration : 0;
+  const videoTotal =
+    media.hasVideo && Number.isFinite(el.video.duration) ? el.video.duration * 1000 : 0;
+  return Math.max(csvTotal, videoTotal, 0);
 }
 
 // ---------------------------------------------------------------- 渲染循环
 function loop() {
-  const now = media.hasVideo ? el.video.currentTime * 1000 : clockBase + (performance.now() - clockStart);
+  const loaded = clip.rows.length > 0 || media.hasVideo;
+  const total = loaded ? totalMs() : 0;
+  const now = loaded ? positionMs() : 0;
 
   if (player.playing) player.update(now);
 
-  const total = totalMs();
   if (total > 0) {
+    el.seek.disabled = false;
     el.seek.value = String(Math.min(1000, Math.round((now / total) * 1000)));
+  } else {
+    // 没载入内容：进度条停在 0 且禁用，时间显示归零
+    el.seek.disabled = true;
+    el.seek.value = '0';
   }
   el.timeNow.textContent = formatTime(now);
   el.timeTotal.textContent = formatTime(total);
@@ -481,6 +506,7 @@ function boot() {
 
   el.timeTotal.textContent = formatTime(0);
   el.timeNow.textContent = formatTime(0);
+  el.seek.disabled = true;
   enablePlayback(false);
   requestAnimationFrame(loop);
 
