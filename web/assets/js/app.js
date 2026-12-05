@@ -8,11 +8,11 @@
 //   3. 视频同步（视频时间轴作主时钟，暂停/停止/拖动联动）
 //   4. 左右独立控制（侧选择 + CSV 左/右列）
 
-import { CdrBle, SIDE_BOTH, SIDE_LEFT, SIDE_RIGHT, DEVICE_NAME } from './ble.js?v=11';
-import { parseCsv, summarize } from './csvloader.js?v=11';
-import { CsvPlayer, formatTime } from './player.js?v=11';
-import { PresetStore, exportPresetsCsv, importPresetsCsv } from './presets.js?v=11';
-import { analyzeScript } from './health.js?v=11';
+import { CdrBle, SIDE_BOTH, SIDE_LEFT, SIDE_RIGHT, DEVICE_NAME } from './ble.js?v=12';
+import { parseCsv, summarize } from './csvloader.js?v=12';
+import { CsvPlayer, formatTime } from './player.js?v=12';
+import { PresetStore, exportPresetsCsv, importPresetsCsv } from './presets.js?v=12';
+import { analyzeScript } from './health.js?v=12';
 
 const $ = (id) => document.getElementById(id);
 
@@ -793,7 +793,7 @@ function boot() {
 
   renderDisconnected();
   renderPresets();
-  appendLog('tx', 'web build v11 · 就绪，点击"连接 CDR01v2"');
+  appendLog('tx', 'web build v12 · 就绪，点击"连接 CDR01v2"');
   registerServiceWorker();
 }
 
@@ -812,4 +812,42 @@ window.addEventListener('unhandledrejection', (e) => {
   appendLog('err', `未处理异常：${msg}`);
 });
 
+/**
+ * 溢出探测：找出比视口还宽的元素，直接写进日志。
+ * 手机上开不了 devtools，这个能把"谁把页面撑爆"直接报出来。
+ */
+function detectOverflow(tag = '') {
+  const vw = document.documentElement.clientWidth;
+  const offenders = [];
+
+  for (const node of document.querySelectorAll('body *')) {
+    const rect = node.getBoundingClientRect();
+    if (rect.width === 0 || rect.height === 0) continue;
+    if (rect.right > vw + 1) {
+      const id = node.id ? `#${node.id}` : '';
+      const cls =
+        typeof node.className === 'string' && node.className.trim()
+          ? '.' + node.className.trim().split(/\s+/).join('.')
+          : '';
+      offenders.push(`${node.tagName.toLowerCase()}${id}${cls}→${Math.round(rect.right)}px`);
+    }
+  }
+
+  if (offenders.length) {
+    appendLog(
+      'err',
+      `超出视口(${vw}px)的元素 ${offenders.length} 个：${offenders.slice(0, 5).join('；')}`
+    );
+  } else {
+    appendLog('ok', `布局正常，视口 ${vw}px`);
+  }
+  return offenders;
+}
+
+window.addEventListener('resize', () => {
+  clearTimeout(window.__ovTimer);
+  window.__ovTimer = setTimeout(() => detectOverflow('[resize] '), 400);
+});
+
 boot();
+setTimeout(() => detectOverflow(''), 600);
