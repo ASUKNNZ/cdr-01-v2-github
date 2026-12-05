@@ -8,11 +8,11 @@
 //   3. 视频同步（视频时间轴作主时钟，暂停/停止/拖动联动）
 //   4. 左右独立控制（侧选择 + CSV 左/右列）
 
-import { CdrBle, SIDE_BOTH, SIDE_LEFT, SIDE_RIGHT, DEVICE_NAME } from './ble.js?v=13';
-import { parseCsv, summarize } from './csvloader.js?v=13';
-import { CsvPlayer, formatTime } from './player.js?v=13';
-import { PresetStore, exportPresetsCsv, importPresetsCsv } from './presets.js?v=13';
-import { analyzeScript } from './health.js?v=13';
+import { CdrBle, SIDE_BOTH, SIDE_LEFT, SIDE_RIGHT, DEVICE_NAME } from './ble.js?v=14';
+import { parseCsv, summarize } from './csvloader.js?v=14';
+import { CsvPlayer, formatTime } from './player.js?v=14';
+import { PresetStore, exportPresetsCsv, importPresetsCsv } from './presets.js?v=14';
+import { analyzeScript } from './health.js?v=14';
 
 const $ = (id) => document.getElementById(id);
 
@@ -793,7 +793,7 @@ function boot() {
 
   renderDisconnected();
   renderPresets();
-  appendLog('tx', 'web build v13 · 就绪，点击"连接 CDR01v2"');
+  appendLog('tx', 'web build v14 · 就绪，点击"连接 CDR01v2"');
   registerServiceWorker();
 }
 
@@ -851,3 +851,15 @@ window.addEventListener('resize', () => {
 
 boot();
 setTimeout(() => detectOverflow(''), 600);
+
+// 滚动诊断：把内容高度/视口/overflow 计算值写进日志，手机上看不出问题时报这一行
+setTimeout(() => {
+  const se = document.scrollingElement || document.documentElement;
+  const cs = getComputedStyle(document.documentElement);
+  const bs = getComputedStyle(document.body);
+  appendLog(
+    'tx',
+    `滚动：内容 ${se.scrollHeight}px / 视口 ${window.innerHeight}px · ` +
+      `html y=${cs.overflowY} · body x=${bs.overflowX} y=${bs.overflowY}`
+  );
+}, 900);

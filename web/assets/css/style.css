@@ -53,18 +53,34 @@
 .input-row > *, .btn-row > *, .seek-row > *, .slider-row > *,
 .status-grid > div, .preset-grid > *, .play-row > * { min-width: 0; }
 
-html, body {
+html {
   margin: 0;
   padding: 0;
+  min-height: 100%;
+  /* 纵向滚动交给 html，显式声明避免被 overflow-x 的副作用改掉 */
+  overflow-x: hidden;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+body {
+  margin: 0;
+  padding: 0;
+  min-height: 100%;
+  /* 关键：用 clip 而不是 hidden。
+     overflow:hidden 会把另一轴强制成 auto，让 body 变成滚动容器，
+     移动端上容易出现"页面滚不动"；clip 只裁切、不建立滚动容器，
+     纵向滚动仍然由 html/视口负责。 */
+  overflow-x: clip;
+  overflow-y: visible;
   -webkit-text-size-adjust: 100%;
   text-size-adjust: 100%;
-  overflow-x: hidden;
   max-width: 100%;
   background: var(--bg);
   color: var(--fg);
   font: 16px/1.5 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI",
         "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
-  overscroll-behavior-y: contain;
+  overscroll-behavior-y: auto;
   -webkit-font-smoothing: antialiased;
 }
 
@@ -426,7 +442,7 @@ input[type='range']:disabled::-webkit-slider-thumb { background: rgb(235 235 245
   box-shadow: inset 0 0 0 0.5px var(--edge);
 }
 .health-summary { font-size: 12px; color: var(--fg-dim); margin-bottom: 8px; word-break: break-all; }
-.health-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 5px; max-height: 180px; overflow-y: auto; }
+.health-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 5px; max-height: 180px; overflow-y: auto; overscroll-behavior-y: auto; touch-action: pan-y; }
 .health-item { font-size: 12.5px; line-height: 1.45; color: var(--fg-dim); word-break: break-word; }
 .health-item.error { color: #ff8b8d; }
 .health-item.warn { color: #ffcf7a; }
@@ -439,6 +455,8 @@ input[type='range']:disabled::-webkit-slider-thumb { background: rgb(235 235 245
   padding: 0;
   max-height: 260px;
   overflow-y: auto;
+  overscroll-behavior-y: auto;
+  touch-action: pan-y;
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 12.5px;
 }
