@@ -118,7 +118,10 @@ const OFFSET_KEY = 'cdr01v2.syncOffset';
 const OFFSET_MIN = -500;
 const OFFSET_MAX = 500;
 const OFFSET_STEP = 10;
-const TICK_MS = 20;            // 调度节拍，独立于 UI 渲染
+// 调度节拍：与固件 10ms 节拍、Python 上位机 10ms 调度对齐。
+// 实测（CDP，真实时间）：10ms 节拍平均延迟 3.8ms，20ms 节拍 13.9ms。
+// 代价是每秒多 100 次定时器唤醒，播放期间可接受。
+const TICK_MS = 10;            // 调度节拍，独立于 UI 渲染
 const SEEK_DEBOUNCE_MS = 120;  // 快速连续拖动只认最后一次
 
 let playing = false;
@@ -275,9 +278,13 @@ function applyBleState(info = {}) {
   el.btnConnect.disabled = !showConnect;
   el.btnConnect.textContent = state === 'error' ? '重试连接' : '连接 CDR01v2';
 
-  // 断开按钮：连接中/已连接/断开中可见，但只有真正连上才可点
-  el.btnDisconnect.hidden = !(state === 'connected' || state === 'connecting' || state === 'disconnecting');
-  el.btnDisconnect.disabled = state !== 'connected';
+  // 断开按钮：连接中/已连接/断开中/重连中可见；重连中可点（用于取消自动重连）
+  el.btnDisconnect.hidden = !(
+    state === 'connected' || state === 'connecting' ||
+    state === 'disconnecting' || state === 'reconnecting'
+  );
+  el.btnDisconnect.disabled = state !== 'connected' && state !== 'reconnecting';
+  el.btnDisconnect.textContent = state === 'reconnecting' ? '取消重连' : '断开连接';
 
   const clearDevice = () => {
     el.deviceName.textContent = '—';
@@ -301,6 +308,16 @@ function applyBleState(info = {}) {
       el.stDevice.textContent = name;
       el.hint.hidden = true;
       break;
+
+    case 'reconnecting': {
+      const n = info.attempt ? ` ${info.attempt}` : '';
+      setPill(`重连中${n}…`, 'pill-pending');
+      setLink('重连中', 'dot-warn');
+      setHeartbeat('—', 'dot-off');
+      // 保留设备名：只是链路断了，设备并没有换
+      el.hint.hidden = true;
+      break;
+    }
 
     case 'disconnecting':
       setPill('断开中…', 'pill-pending');
@@ -458,6 +475,34 @@ el.btnOffsetReset.addEventListener('click', () => {
 ble.on('state', ({ state }) => {
   if ((state === 'disconnected' || state === 'error') && playing) {
     handleBleLoss(state === 'error' ? 'BLE 连接失败' : 'BLE 已断开');
+  }
+});
+
+// 重连成功：重新订阅已完成（ble 内部会 _discover），这里刷新设备状态
+ble.on('reconnected', () => {
+  appendLog('ok', 'BLE 已重连，重新订阅通知并刷新设备状态');
+  // 断线期间播放已被中止，这里不自动续播，只把设备信息拉回来
+  if (ble.connected) {
+    ble.send('VERSION', SIDE_BOTH, { ttlMs: 2000 }).catch(() => {});
+    ble.send('BATTERY', SIDE_BOTH, { ttlMs: 2000 }).catch(() => {});
+  }
+  updatePlayUI();
+});
+
+// 重连失败次数用尽
+ble.on('reconnect-gave-up', ({ attempts }) => {
+  appendLog('err', `自动重连 ${attempts} 次均失败，已停止重试`);
+  toast('自动重连失败，请手动重新连接', true);
+  applyBleState({ state: 'disconnected' });
+});
+
+// 重连期间更要确保调度停止
+ble.on('state', ({ state }) => {
+  if (state === 'reconnecting' && playing) {
+    playing = false;
+    player.pause();
+    stopScheduler();
+    updatePlayUI();
   }
 });
 
@@ -1343,7 +1388,7 @@ function boot() {
 
   applyBleState();
   renderPresets();
-  appendLog('tx', 'web build v18 · 就绪，点击"连接 CDR01v2"');
+  appendLog('tx', 'web build v19 · 就绪，点击"连接 CDR01v2"');
   registerServiceWorker();
 }
 

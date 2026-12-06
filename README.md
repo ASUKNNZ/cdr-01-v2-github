@@ -38,7 +38,26 @@ cdr-01v2-Distribute/
 
 ## 快速开始
 
-### 下位机
+### 上位机（手机网页，推荐）
+
+直接用 Android Chrome 打开：
+
+```
+https://asuknnz.github.io/cdr-01-v2-github/
+```
+
+无需安装、无需 Wi-Fi，通过 Web Bluetooth 直连 ESP32-S3。
+支持手动控制、预设动作、CSV 脚本播放、视频/音频同步、同步偏移与脚本体检。
+使用说明见 [`web/README.md`](web/README.md)。
+
+> 需要 HTTPS + Chrome（Web Bluetooth 的硬性要求）。iOS 需第三方浏览器（如 Bluefy），未完整验证。
+
+#### 部署自己的网页副本
+
+`web/` 目录是纯静态站点，已带 GitHub Actions 工作流（`.github/workflows/pages.yml`），
+push 后自动发布；也可直接把 `web/` 丢到任意静态托管。
+
+### 下位机（固件）
 
 ```bash
 cd firmware
@@ -46,9 +65,18 @@ pio run -t upload        # 烧录（烧录前关闭占用串口的监视器）
 pio device monitor       # 115200 查看日志
 ```
 
-详细步骤与排障见 `docs/03-固件烧录与排障.md`。
+烧录后若停在下载模式，补一条复位：
 
-### 上位机
+```bash
+esptool --port COMx --before no-reset --after watchdog-reset chip-id
+```
+
+详细步骤与排障见 `docs/04-固件烧录与排障.md`。
+
+### 上位机（Python 桌面版，备用参考实现）
+
+`host/` 保留为**桌面端备用实现与协议参考**，功能与网页版一致（BLE 连接、CSV 播放、mpv 视频同步、日志），
+不随网页版一起迭代。
 
 ```bash
 cd host
@@ -56,23 +84,25 @@ python -m pip install -r requirements.txt
 python -m cdr01v2_host.main        # 或 Windows 下双击 run.bat
 ```
 
-需要 Python 3.10+。视频同步需要额外安装 **libmpv**（Windows 放 `mpv-2.dll`）。
-详细用法见 `docs/02-上位机使用手册.md`。
+需要 Python 3.10+；视频同步需要 **libmpv**（Windows 放 `mpv-2.dll`）。
+适合无浏览器环境、或需要与网页版对照排查协议问题时使用。
 
 ## 核心特性
 
 - 单 BLE 连接，CMD（写）/ EVT（通知）双特征，帧 `CD 01 | SIDE | LEN | 命令文本 | CRC16`。
 - 左右 6 通道独立（L0-L2 / R0-R2），单连接内按 SIDE 字段分侧。
-- 原作者格式 CSV 直接播放；mpv 视频同步；L/R 独立驱动；自动重连 + 心跳。
+- 原作者格式 CSV 直接播放；视频/音频作主时钟同步；L/R 独立驱动；心跳 + 自动重连（1/2/4/8/10s 退避）。
+- 网页版额外提供：预设动作库（可导入导出 CSV）、脚本体检、同步偏移（±500ms）、同步诊断面板。
 - 运动引擎/IK/插值/REPEAT/T-Code 照搬原版已移植代码，轨迹一致。
 
 ## 验证状态
 
 - 固件：编译通过（Flash 约 15%）。
-- 上位机：协议/调度自测 5/5 通过；模块语法检查通过。
+- 网页上位机：152+ 项自动化测试通过（协议 71 / 调度 25 / 预设 17 / 体检 24 / BLE 状态 8 / 发送队列 7 / 自动重连 10）。
+- Python 上位机：协议/调度自测 5/5 通过。
 - 实机 BLE 端到端已验收：`READY`、1Hz 心跳、双侧 JOINT 路由、`STOP`、VERSION 均正确。
 - 已修复：BLE 回调内同步 notify 死锁、左右命令抢占互不干扰、SERVO LEDC 14 位、setMTU 时序、CH343 串口日志可见性。
-- 待环境项：GUI 交互细节、视频实播、exe 打包（见 `docs/04-联调验收清单.md`）。
+- 待环境项：网页版在真机上的触屏拖动、MKV/HEVC 等浏览器不支持的容器、后台标签页调度限制。
 
 ## License
 

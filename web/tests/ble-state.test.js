@@ -78,6 +78,7 @@ async function withBle(device, fn) {
   try {
     await fn(ble, states);
   } finally {
+    ble.cancelReconnect();
     ble._stopHeartbeatWatch();
   }
 }
@@ -149,7 +150,7 @@ await test('主动断开不产生"意外断开"事件', async () => {
   });
 });
 
-await test('设备断电（意外断开）会同步回 disconnected', async () => {
+await test('设备断电（意外断开）→ disconnected 后自动进入重连', async () => {
   const dev = makeDevice();
   await withBle(dev, async (ble, states) => {
     await ble.connect();
@@ -160,8 +161,10 @@ await test('设备断电（意外断开）会同步回 disconnected', async () =
     });
     dev.gatt.connected = false;
     ble._onDisconnected(); // 等同 gattserverdisconnected 回调
-    assert.deepEqual(states, ['disconnected']);
+    // 新行为：异常断开会紧接着安排自动重连
+    assert.deepEqual(states, ['disconnected', 'reconnecting']);
     assert.equal(unexpected, true);
+    ble.cancelReconnect();
     assert.equal(ble.state, 'disconnected');
   });
 });
@@ -180,5 +183,5 @@ await test('断开后可以再次连接', async () => {
 console.log(`\n===== ${passed} passed, ${failed} failed =====`);
 if (failed) {
   for (const f of failures) console.error(`\n[${f.name}]\n${f.err.stack}`);
-  process.exitCode = 1;
 }
+process.exit(failed ? 1 : 0);

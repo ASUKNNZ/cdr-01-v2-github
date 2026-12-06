@@ -9,6 +9,8 @@
 //
 // 状态机（关键）：
 //   disconnected → connecting → connected        （GATT 连上即算 connected）
+//   connected → reconnecting → connected         （异常断开后按 1/2/4/8/10s 退避重连）
+//   reconnecting → disconnected                   （用户取消或超过重试上限）
 //   connected 之后才异步做服务发现，完成后发 'ready'
 //   安卓 Chrome 上 startNotifications() 偶尔会长时间不返回，所以绝不能让它
 //   阻塞“已连接”状态，否则界面会一直卡在“连接中…”。
@@ -54,7 +56,18 @@ function withTimeout(promise, ms, label) {
 }
 
 export class CdrBle {
-  constructor() {
+  /**
+   * @param {{backoff?:number[], maxAttempts?:number, autoReconnect?:boolean}} options
+   *   backoff 单位 ms，默认 [1000,2000,4000,8000,10000]
+   */
+  constructor(options = {}) {
+    this._backoff = options.backoff || [1000, 2000, 4000, 8000, 10000];
+    this._maxReconnectAttempts = options.maxAttempts ?? 10;
+    this._autoReconnect = options.autoReconnect !== false;
+
+    this._reconnectTimer = null;
+    this._reconnectAttempt = 0;
+    this._wantConnection = false;
     this.device = null;
     this.server = null;
     this.cmdChar = null;
@@ -129,6 +142,81 @@ export class CdrBle {
     return this.state === 'connected';
   }
 
+  /** 是否正在等待重连 */
+  get reconnecting() {
+    return this._reconnectTimer !== null;
+  }
+
+  /** 关闭/开启自动重连（关闭会同时取消已排队的重连） */
+  setAutoReconnect(on) {
+    this._autoReconnect = Boolean(on);
+    if (!this._autoReconnect) this.cancelReconnect();
+  }
+
+  /** 取消排队中的重连，并把状态落到 disconnected */
+  cancelReconnect() {
+    if (this._reconnectTimer) {
+      clearTimeout(this._reconnectTimer);
+      this._reconnectTimer = null;
+    }
+    this._reconnectAttempt = 0;
+    if (this.state === 'reconnecting') this._setState('disconnected');
+  }
+
+  /**
+   * 排一次重连。
+   * 防重复：已有定时器时直接返回，不会叠加多个 timer。
+   */
+  _scheduleReconnect() {
+    if (this._reconnectTimer) return;
+    if (!this._autoReconnect || !this._wantConnection) {
+      this._setState('disconnected');
+      return;
+    }
+    if (this._reconnectAttempt >= this._maxReconnectAttempts) {
+      this._reconnectAttempt = 0;
+      this._setState('disconnected');
+      this._emit('reconnect-gave-up', { attempts: this._maxReconnectAttempts });
+      return;
+    }
+
+    const delay = this._backoff[Math.min(this._reconnectAttempt, this._backoff.length - 1)];
+    this._setState('reconnecting', { attempt: this._reconnectAttempt + 1, delayMs: delay });
+    this._log(`将在 ${Math.round(delay / 1000)}s 后重连（第 ${this._reconnectAttempt + 1} 次）`);
+
+    this._reconnectTimer = setTimeout(() => {
+      this._reconnectTimer = null;
+      this._reconnect();
+    }, delay);
+  }
+
+  /** 用已有 device 重新建立 GATT 连接（不需要用户手势） */
+  async _reconnect() {
+    if (!this.device || !this.device.gatt) {
+      this._setState('disconnected');
+      return;
+    }
+    this._reconnectAttempt++;
+
+    try {
+      const server = await withTimeout(this.device.gatt.connect(), 15000, 'GATT 重连');
+      if (!this.device.gatt.connected) throw new Error('GATT 未建立');
+      this.server = server;
+
+      this._setState('connected');
+      this._startHeartbeatWatch();
+      this._log('重连成功，重新订阅通知…');
+
+      // 重新发现服务 + 订阅 EVT（_discover 内部会 startNotifications）
+      this._discover().catch(() => {});
+      this._reconnectAttempt = 0;
+      this._emit('reconnected', { deviceName: this.deviceName });
+    } catch (err) {
+      this._log(`重连失败：${err.message || err}`);
+      this._scheduleReconnect();
+    }
+  }
+
   // ---------------------------------------------------------------- 连接
   /**
    * 弹出浏览器设备选择器并连接。
@@ -142,6 +230,12 @@ export class CdrBle {
 
     if (this.state === 'connecting' || this.state === 'connected') return this.deviceName;
 
+    this._wantConnection = true;
+    this._reconnectAttempt = 0;
+    if (this._reconnectTimer) {
+      clearTimeout(this._reconnectTimer);
+      this._reconnectTimer = null;
+    }
     this._manualDisconnect = false;
     this._setState('connecting');
     this._log('打开设备选择器…');
@@ -228,7 +322,14 @@ export class CdrBle {
 
   /** 主动断开：先进入 disconnecting，等 GATT 真的断开后再置 disconnected。 */
   async disconnect() {
-    if (this.state === 'disconnected' || this.state === 'disconnecting') return;
+    if (this.state === 'disconnected' || this.state === 'disconnecting') {
+      // 即使已经在断开中，也要把重连意图清掉
+      this._wantConnection = false;
+      this.cancelReconnect();
+      return;
+    }
+    this._wantConnection = false;
+    this.cancelReconnect();
     this._manualDisconnect = true;
     this._setState('disconnecting');
     this._log('正在断开…');
@@ -281,6 +382,7 @@ export class CdrBle {
   }
 
   _onDisconnected() {
+    // 停止心跳 + 清空发送队列：断线期间不允许有任何命令残留
     this.clearQueue('BLE 已断开');
     const wasConnected = this.state === 'connected' || this.state === 'connecting';
     const manual = this._manualDisconnect;
@@ -292,7 +394,14 @@ export class CdrBle {
     this.ready = false;
     this._manualDisconnect = false;
     this._setState('disconnected');
-    this._emit('disconnected', { unexpected: wasConnected && !manual });
+
+    const unexpected = wasConnected && !manual;
+    this._emit('disconnected', { unexpected });
+
+    // 异常断开 → 自动重连；主动断开不重连
+    if (unexpected && this._wantConnection) {
+      this._scheduleReconnect();
+    }
   }
 
   // ---------------------------------------------------------------- 收
