@@ -729,3 +729,82 @@ input[type='range']:disabled::-webkit-slider-thumb { background: rgb(235 235 245
   .diag-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .diag-grid .span2 { grid-column: span 3; }
 }
+
+/* ---------------- 文件信息卡 ---------------- */
+.fileinfo {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 12px;
+  border-radius: 16px;
+  background: rgb(0 0 0 / 0.22);
+  box-shadow: inset 0 0 0 0.5px var(--edge);
+}
+
+.fileinfo-icon {
+  flex: none;
+  width: 38px;
+  height: 38px;
+  border-radius: 12px;
+  display: grid;
+  place-items: center;
+  font-size: 18px;
+  color: var(--fill);
+  background: rgb(0 145 255 / 0.16);
+  box-shadow: inset 0 0 0 0.5px rgb(0 145 255 / 0.28);
+}
+
+.fileinfo-body { flex: 1 1 auto; min-width: 0; }
+
+.fileinfo-name {
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.fileinfo-meta {
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--fg-dim);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 6px;
+  overflow-wrap: anywhere;
+}
+.fileinfo-meta .sep { color: var(--fg-faint); }
+
+.fileinfo-status {
+  margin-top: 6px;
+  font-size: 12px;
+  color: var(--fg-dim);
+}
+.fileinfo-status.is-ok { color: #7be8a3; }
+.fileinfo-status.is-error { color: #ff8b8d; }
+
+.fileinfo .link-btn { flex: none; align-self: flex-start; }
+
+/* ---------------- 配对状态 ---------------- */
+.card-pair { padding: 12px 14px; }
+
+.pairing {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+  align-items: center;
+}
+
+.pair-item { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
+.pair-label { font-size: 12px; color: var(--fg-faint); }
+.pair-value { font-size: 13px; color: var(--fg-dim); overflow-wrap: anywhere; }
+.pair-value.is-ok { color: #7be8a3; }
+.pair-value.is-warn { color: var(--warn); }
+
+/* 播放卡标题里的文件摘要：不换行、超长省略，避免顶开卡片 */
+#clip-info {
+  max-width: 46%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

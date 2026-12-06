@@ -9,7 +9,7 @@
   <link rel="manifest" href="./manifest.json" />
   <link rel="apple-touch-icon" href="./assets/icons/icon-192.png" />
   <meta name="mobile-web-app-capable" content="yes" />
-  <link rel="stylesheet" href="./assets/css/style.css?v=17" />
+  <link rel="stylesheet" href="./assets/css/style.css?v=18" />
 </head>
 <body>
   <header class="topbar">
@@ -105,7 +105,23 @@
       </div>
 
       <input id="media-input" class="file-input" type="file" accept="video/*,audio/*" />
-      <label for="media-input" class="btn btn-quiet btn-block file-label">选择媒体文件</label>
+      <label for="media-input" class="btn btn-quiet btn-block file-label" id="media-pick">选择视频 / 音频</label>
+
+      <div class="fileinfo" id="media-info" hidden>
+        <div class="fileinfo-icon" id="media-icon" aria-hidden="true">♪</div>
+        <div class="fileinfo-body">
+          <div class="fileinfo-name" id="media-name">—</div>
+          <div class="fileinfo-meta">
+            <span id="media-format">—</span>
+            <span class="sep">·</span>
+            <span id="media-size">—</span>
+            <span class="sep">·</span>
+            <span id="media-duration">—</span>
+          </div>
+          <div class="fileinfo-status" id="media-state">已载入</div>
+        </div>
+        <button type="button" class="link-btn" id="btn-media-replace">更换</button>
+      </div>
 
       <video id="video" class="video" playsinline hidden></video>
       <audio id="audio" hidden></audio>
@@ -119,11 +135,40 @@
       </div>
 
       <input id="csv-input" class="file-input" type="file" accept=".csv,text/csv" />
-      <label for="csv-input" class="btn btn-quiet btn-block file-label">选择 CSV 文件</label>
+      <label for="csv-input" class="btn btn-quiet btn-block file-label" id="csv-pick">选择 CSV 文件</label>
 
-      <div id="health" class="health" hidden>
+      <div class="fileinfo" id="csv-info" hidden>
+        <div class="fileinfo-icon" aria-hidden="true">▤</div>
+        <div class="fileinfo-body">
+          <div class="fileinfo-name" id="csv-name">—</div>
+          <div class="fileinfo-meta">
+            <span id="csv-size">—</span>
+            <span class="sep">·</span>
+            <span id="csv-count">—</span>
+            <span class="sep">·</span>
+            <span id="csv-duration">—</span>
+          </div>
+          <div class="fileinfo-meta">
+            <span id="csv-sides">左 0 / 右 0</span>
+          </div>
+          <div class="fileinfo-status" id="csv-state">已就绪</div>
+        </div>
+        <button type="button" class="link-btn" id="btn-csv-replace">更换</button>
+      </div>
+
+      <details class="advanced" id="health" hidden>
+        <summary>CSV 检查详情</summary>
         <div class="health-summary mono" id="health-summary"></div>
         <ul class="health-list" id="health-list"></ul>
+      </details>
+    </section>
+
+    <!-- ========== 文件配对状态 ========== -->
+    <section class="card card-pair" id="sec-pair">
+      <div class="pairing">
+        <div class="pair-item"><span class="pair-label">媒体</span><span id="pair-media" class="pair-value">未选择</span></div>
+        <div class="pair-item"><span class="pair-label">CSV</span><span id="pair-csv" class="pair-value">未选择</span></div>
+        <div class="pair-item"><span class="pair-label">配对</span><span id="pair-state" class="pair-value">待选择</span></div>
       </div>
     </section>
 
@@ -257,10 +302,10 @@
     </section>
   </main>
 
-  <footer class="build">web build v17 · 协议 v2.0</footer>
+  <footer class="build">web build v18 · 协议 v2.0</footer>
 
   <div id="toast" class="toast" hidden></div>
 
-  <script type="module" src="./assets/js/app.js?v=17"></script>
+  <script type="module" src="./assets/js/app.js?v=18"></script>
 </body>
 </html>
